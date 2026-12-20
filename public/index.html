@@ -25,6 +25,7 @@
         <button class="iconbtn" id="btn-mode" type="button" aria-label="Toggle reader mode">▣</button>
         <button class="iconbtn drive-upload-btn" id="btn-upload" type="button" aria-label="Upload Drive media"><span class="drive-badge">Drive</span></button>
         <button class="iconbtn" id="btn-pin" type="button" aria-label="Pin thread">📌</button>
+        <button class="iconbtn tabcount" id="btn-tabs" type="button" aria-label="Open tabs">1</button>
       </div>
       <form class="urlrow" id="url-form">
         <input id="url-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="LMO or Disqus URL">
@@ -35,7 +36,10 @@
     </header>
 
     <main class="viewport">
-      <iframe id="browser" title="Locked browser" referrerpolicy="no-referrer-when-downgrade"></iframe>
+      <div id="browser-stack">
+        <iframe id="browser" class="browser-frame active" title="Locked browser" referrerpolicy="no-referrer-when-downgrade"></iframe>
+      </div>
+      <div id="login-fill" class="login-fill hidden"></div>
       <section class="panel" id="panel-disqus"></section>
       <section class="panel" id="panel-pinned"></section>
       <section class="panel" id="panel-tools"></section>

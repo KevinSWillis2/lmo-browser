@@ -28,6 +28,30 @@ import {
   pickVoiceAction,
   playVoiceAction,
 } from "./voice-match.js";
+import {
+  closeTab,
+  createTabState,
+  findTab,
+  getActiveTab,
+  openTab,
+  switchTab,
+  tabCountLabel,
+} from "./tabs.js";
+import {
+  disqusAuthHashState,
+  isDisqusLoginUrl,
+  pickLoginReturnUrl,
+  shouldBounceDisqusLogin,
+} from "./disqus-auth.js";
+import {
+  accountLabel,
+  addAccount,
+  deleteAccount,
+  loadAccounts,
+  maskPassword,
+  saveAccounts,
+  updateAccount,
+} from "./disqus-accounts.js";
 
 const LMO_HOME = "https://lastmovieoutpost.com/";
 const DISQUS_FORUM = "https://disqus.com/home/forum/lastmovieoutpost/";
@@ -37,6 +61,9 @@ const els = {
   forward: document.getElementById("btn-forward"),
   reload: document.getElementById("btn-reload"),
   pin: document.getElementById("btn-pin"),
+  tabsBtn: document.getElementById("btn-tabs"),
+  stack: document.getElementById("browser-stack"),
+  loginFill: document.getElementById("login-fill"),
   upload: document.getElementById("btn-upload"),
   mode: document.getElementById("btn-mode"),
   form: document.getElementById("url-form"),
@@ -57,6 +84,10 @@ const els = {
 };
 
 const state = loadState();
+const tabs = createTabState(LMO_HOME);
+const tabFrames = new Map();
+let accounts = loadAccounts();
+let visiblePasswords = new Set();
 const nav = {
   stack: [],
   index: -1,
@@ -65,6 +96,30 @@ const nav = {
   tab: "lmo",
   mode: state.readerPreferred ? "reader" : "live",
 };
+
+function activeTab() {
+  return getActiveTab(tabs);
+}
+
+function syncNavFromTab() {
+  const tab = activeTab();
+  if (!tab) return;
+  nav.stack = tab.stack;
+  nav.index = tab.index;
+  nav.current = tab.url;
+  nav.title = tab.title || tab.url;
+  els.browser = tabFrames.get(tab.id) || els.browser;
+  if (els.tabsBtn) els.tabsBtn.textContent = tabCountLabel(tabs);
+}
+
+function persistActiveTab() {
+  const tab = activeTab();
+  if (!tab) return;
+  tab.stack = nav.stack;
+  tab.index = nav.index;
+  tab.url = nav.current;
+  tab.title = nav.title;
+}
 
 let refreshTimer = null;
 let refreshLeft = 0;
@@ -118,22 +173,27 @@ function pushHistory(url) {
   nav.stack = nav.stack.slice(0, nav.index + 1);
   nav.stack.push(url);
   nav.index = nav.stack.length - 1;
+  persistActiveTab();
 }
 
 function showBrowser() {
   els.browser.classList.remove("hidden");
+  els.stack?.classList.remove("hidden");
   els.disqus.classList.remove("active");
   els.pinned.classList.remove("active");
   els.tools.classList.remove("active");
   els.fabrow.classList.remove("hidden");
+  renderLoginFill();
 }
 
 function showPanel(name) {
   els.browser.classList.add("hidden");
+  els.stack?.classList.add("hidden");
   els.disqus.classList.toggle("active", name === "disqus");
   els.pinned.classList.toggle("active", name === "pinned");
   els.tools.classList.toggle("active", name === "tools");
   els.fabrow.classList.add("hidden");
+  els.loginFill?.classList.add("hidden");
 }
 
 async function classify(url) {
@@ -147,6 +207,17 @@ async function navigate(url, { push = true, tab } = {}) {
     if (push) pushHistory(result.url);
     nav.current = result.url;
     nav.title = result.url;
+    const tab = activeTab();
+    if (tab && isDisqusLoginUrl(result.url)) {
+      tab.sawDisqusLogin = true;
+      tab.loginReturnUrl = pickLoginReturnUrl([
+        tab.loginReturnUrl,
+        tab.stack[tab.index - 1],
+        nav.stack[nav.index - 1],
+        LMO_HOME,
+      ]);
+    }
+    persistActiveTab();
     if (tab) setTab(tab, { keepBrowse: true });
     else if (nav.tab === "disqus" || nav.tab === "pinned" || nav.tab === "tools") {
       setTab(isLmoUrl(result.url) ? "lmo" : "disqus", { keepBrowse: true });
@@ -167,6 +238,7 @@ async function navigate(url, { push = true, tab } = {}) {
     els.browser.src = proxySrc(result.url);
     updateChrome();
     sendSettings();
+    renderLoginFill();
     return;
   }
   if (result.kind === "media") {
@@ -345,8 +417,10 @@ async function renderDisqus() {
         <p class="muted">Latest comments from the Last Movie Outpost forum. Open a thread or browse Disqus live.</p>
         <div class="actions">
           <button type="button" class="primary" id="open-forum">Open live forum</button>
+          <button type="button" id="open-accounts">Disqus accounts</button>
         </div>
       </div>
+      ${renderAccountManagerHtml()}
       <div class="list">
         ${items
           .map(
@@ -361,6 +435,8 @@ async function renderDisqus() {
       </div>
     `;
     document.getElementById("open-forum").onclick = () => navigate(DISQUS_FORUM, { tab: "disqus" });
+    document.getElementById("open-accounts").onclick = () => setTab("tools");
+    bindAccountManager(els.disqus);
     els.disqus.querySelectorAll("[data-url]").forEach((button) => {
       button.onclick = () => navigate(button.dataset.url, { tab: "lmo" });
     });
@@ -425,6 +501,9 @@ function renderTools() {
     .join("");
 
   els.tools.innerHTML = `
+    <div class="toolblock" id="disqus-accounts-tools">
+      ${renderAccountManagerHtml()}
+    </div>
     <div class="toolblock">
       <h2>Embed tester</h2>
       <p class="muted">Paste a BitChute, Rumble, Facebook, Instagram, YouTube, Google Drive audio/video/GIF/image, or direct media URL.</p>
@@ -556,6 +635,7 @@ function renderTools() {
   `;
 
   document.getElementById("refresh-select").value = String(state.refreshSec || 0);
+  bindAccountManager(els.tools);
   wireChatFxTools();
   wireVoiceTools();
   wireSecretTools();
@@ -1150,6 +1230,336 @@ function escapeAttr(value) {
   return escapeHtml(value).replace(/'/g, "&#39;");
 }
 
+function renderAccountManagerHtml() {
+  const rows = accounts
+    .map((account) => {
+      const shown = visiblePasswords.has(account.id);
+      return `
+        <div class="card" data-account-id="${escapeAttr(account.id)}">
+          <strong>${escapeHtml(accountLabel(account))}</strong>
+          <div class="muted">${escapeHtml(account.username)}</div>
+          <div class="muted">${escapeHtml(maskPassword(account.password, shown))}</div>
+          <div class="actions">
+            <button type="button" data-toggle-pass="${escapeAttr(account.id)}">${shown ? "Hide" : "Show"}</button>
+            <button type="button" data-edit-account="${escapeAttr(account.id)}">Edit</button>
+            <button type="button" class="danger" data-delete-account="${escapeAttr(account.id)}">Delete</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+  return `
+    <h2>Disqus Password / Account Manager</h2>
+    <p class="muted">Saved only in this browser's localStorage. Nothing is stored on the Render server.</p>
+    <label class="muted">Optional nickname</label>
+    <input data-account-nick placeholder="Movie night">
+    <label class="muted">Email or username</label>
+    <input data-account-user placeholder="you@example.com">
+    <label class="muted">Password</label>
+    <div class="row">
+      <input data-account-pass type="password" placeholder="Disqus password">
+      <button type="button" data-toggle-new-pass>Show</button>
+    </div>
+    <input type="hidden" data-account-edit-id value="">
+    <div class="actions">
+      <button type="button" class="primary" data-save-account>Save account</button>
+      <button type="button" data-switch-account>Log out Disqus session</button>
+    </div>
+    <p class="muted" data-account-status>${accounts.length ? `${accounts.length} saved account${accounts.length === 1 ? "" : "s"}` : "No saved Disqus accounts yet."}</p>
+    <div class="list">${rows || ""}</div>
+  `;
+}
+
+function bindAccountManager(root) {
+  if (!root) return;
+  const nick = root.querySelector("[data-account-nick]");
+  const user = root.querySelector("[data-account-user]");
+  const pass = root.querySelector("[data-account-pass]");
+  const editId = root.querySelector("[data-account-edit-id]");
+  const status = root.querySelector("[data-account-status]");
+  root.querySelector("[data-toggle-new-pass]")?.addEventListener("click", () => {
+    if (!pass) return;
+    pass.type = pass.type === "password" ? "text" : "password";
+  });
+  root.querySelector("[data-save-account]")?.addEventListener("click", () => {
+    const payload = {
+      nickname: nick?.value || "",
+      username: user?.value || "",
+      password: pass?.value || "",
+    };
+    const result = editId?.value
+      ? updateAccount(accounts, editId.value, payload)
+      : addAccount(accounts, payload);
+    if (!result.ok) {
+      if (status) status.textContent = result.error;
+      return;
+    }
+    accounts = saveAccounts(result.accounts);
+    if (nav.tab === "tools") renderTools();
+    else if (nav.tab === "disqus") renderDisqus();
+  });
+  root.querySelector("[data-switch-account]")?.addEventListener("click", () => switchDisqusAccount());
+  root.querySelectorAll("[data-toggle-pass]").forEach((button) => {
+    button.onclick = () => {
+      const id = button.dataset.togglePass;
+      if (visiblePasswords.has(id)) visiblePasswords.delete(id);
+      else visiblePasswords.add(id);
+      if (nav.tab === "tools") renderTools();
+      else renderDisqus();
+    };
+  });
+  root.querySelectorAll("[data-edit-account]").forEach((button) => {
+    button.onclick = () => {
+      const account = accounts.find((item) => item.id === button.dataset.editAccount);
+      if (!account) return;
+      if (nick) nick.value = account.nickname || "";
+      if (user) user.value = account.username || "";
+      if (pass) pass.value = account.password || "";
+      if (editId) editId.value = account.id;
+      if (status) status.textContent = `Editing ${accountLabel(account)}`;
+    };
+  });
+  root.querySelectorAll("[data-delete-account]").forEach((button) => {
+    button.onclick = () => {
+      accounts = saveAccounts(deleteAccount(accounts, button.dataset.deleteAccount));
+      if (nav.tab === "tools") renderTools();
+      else renderDisqus();
+    };
+  });
+}
+
+async function switchDisqusAccount(accountId) {
+  try {
+    await fetch("/api/disqus/logout", { method: "POST" });
+  } catch {
+    /* local logout still continues */
+  }
+  const loginUrl = "https://disqus.com/next/login/?forum=lastmovieoutpost";
+  await navigate(loginUrl);
+  if (accountId) fillActiveLogin(accountId, { submit: false });
+  else renderLoginFill();
+  setStatus("Disqus session cleared. Pick a saved account to fill.");
+}
+
+function fillActiveLogin(accountId, { submit = false } = {}) {
+  const account = accounts.find((item) => item.id === accountId);
+  if (!account) return;
+  const payload = {
+    source: "sh1tp0st3r-shell",
+    type: "fill-login",
+    username: account.username,
+    password: account.password,
+    submit,
+  };
+  try {
+    els.browser.contentWindow?.postMessage(payload, "*");
+  } catch {
+    /* iframe not ready */
+  }
+}
+
+function renderLoginFill() {
+  if (!els.loginFill) return;
+  if (!isDisqusLoginUrl(nav.current) || !accounts.length) {
+    els.loginFill.classList.add("hidden");
+    els.loginFill.innerHTML = "";
+    return;
+  }
+  els.loginFill.classList.remove("hidden");
+  els.loginFill.innerHTML = `
+    <strong>Fill saved Disqus account</strong>
+    <div class="row">
+      <select id="login-fill-account">
+        ${accounts
+          .map((account) => `<option value="${escapeAttr(account.id)}">${escapeHtml(accountLabel(account))}</option>`)
+          .join("")}
+      </select>
+      <button type="button" id="login-fill-btn">Fill</button>
+      <button type="button" class="primary" id="login-fill-submit">Fill & Log In</button>
+    </div>
+    <p class="muted">Fill only inserts the saved email and password. If Disqus shows a CAPTCHA, complete it and tap Log In.</p>
+  `;
+  document.getElementById("login-fill-btn").onclick = () => {
+    fillActiveLogin(document.getElementById("login-fill-account").value, { submit: false });
+  };
+  document.getElementById("login-fill-submit").onclick = () => {
+    fillActiveLogin(document.getElementById("login-fill-account").value, { submit: true });
+  };
+}
+
+function ensureFrame(tab) {
+  let frame = tabFrames.get(tab.id);
+  if (frame) return frame;
+  frame = document.createElement("iframe");
+  frame.className = "browser-frame";
+  frame.title = tab.title || "Locked browser";
+  frame.referrerPolicy = "no-referrer-when-downgrade";
+  frame.dataset.tabId = tab.id;
+  frame.addEventListener("load", () => onBrowserLoad(frame));
+  els.stack.appendChild(frame);
+  tabFrames.set(tab.id, frame);
+  return frame;
+}
+
+function showActiveFrame() {
+  const tab = activeTab();
+  for (const [id, frame] of tabFrames.entries()) {
+    frame.classList.toggle("active", id === tab.id);
+  }
+  syncNavFromTab();
+}
+
+function openInNewTab(url, { openerId = activeTab()?.id } = {}) {
+  persistActiveTab();
+  const { tab } = openTab(tabs, { url, title: url, openerId, activate: true });
+  const frame = ensureFrame(tab);
+  if (isDisqusLoginUrl(url)) {
+    const opener = findTab(tabs, openerId);
+    tab.sawDisqusLogin = true;
+    tab.loginReturnUrl = pickLoginReturnUrl([opener?.url, nav.current, LMO_HOME]);
+  }
+  showActiveFrame();
+  showBrowser();
+  navigate(url, { push: true });
+}
+
+function renderTabSwitcher() {
+  openSheet(`
+    <h2>Tabs</h2>
+    <div class="actions">
+      <button type="button" class="primary" id="tab-new">New tab</button>
+      <button type="button" id="sheet-close">Close</button>
+    </div>
+    <div class="tab-list">
+      ${tabs.tabs
+        .map(
+          (tab) => `
+        <div class="tab-row ${tab.id === tabs.activeId ? "active" : ""}">
+          <button type="button" class="tab-open" data-switch-tab="${escapeAttr(tab.id)}">
+            <strong>${escapeHtml(tab.title || tab.url)}</strong>
+            <div class="muted">${escapeHtml(tab.url)}</div>
+          </button>
+          <button type="button" class="danger" data-close-tab="${escapeAttr(tab.id)}" ${tabs.tabs.length <= 1 ? "disabled" : ""}>×</button>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `);
+  document.getElementById("sheet-close").onclick = closeSheet;
+  document.getElementById("tab-new").onclick = () => {
+    closeSheet();
+    openInNewTab(LMO_HOME);
+  };
+  els.sheet.querySelectorAll("[data-switch-tab]").forEach((button) => {
+    button.onclick = () => {
+      persistActiveTab();
+      switchTab(tabs, button.dataset.switchTab);
+      showActiveFrame();
+      showBrowser();
+      updateChrome();
+      renderLoginFill();
+      closeSheet();
+    };
+  });
+  els.sheet.querySelectorAll("[data-close-tab]").forEach((button) => {
+    button.onclick = (event) => {
+      event.stopPropagation();
+      const id = button.dataset.closeTab;
+      const frame = tabFrames.get(id);
+      frame?.remove();
+      tabFrames.delete(id);
+      closeTab(tabs, id);
+      showActiveFrame();
+      updateChrome();
+      renderTabSwitcher();
+    };
+  });
+}
+
+async function disqusAuthenticated() {
+  try {
+    const response = await fetch("/api/disqus/session");
+    const data = await response.json();
+    return Boolean(data.authenticated);
+  } catch {
+    return false;
+  }
+}
+
+async function maybeBounceDisqusLogin(url, hash = "") {
+  const tab = activeTab();
+  if (!tab) return false;
+  const returnUrl = pickLoginReturnUrl([tab.loginReturnUrl, tab.openerId && findTab(tabs, tab.openerId)?.url, LMO_HOME]);
+  const authenticated = await disqusAuthenticated();
+  if (disqusAuthHashState(hash) === "success" || (authenticated && tab.sawDisqusLogin && !isDisqusLoginUrl(url))) {
+    tab.loginCompleted = true;
+  }
+  const bounce = shouldBounceDisqusLogin({
+    currentUrl: url,
+    hash,
+    authenticated,
+    sawLogin: tab.sawDisqusLogin || isDisqusLoginUrl(url),
+    loginCompleted: tab.loginCompleted,
+    returnUrl,
+  });
+  if (!bounce) return false;
+  tab.loginCompleted = true;
+  const openerId = tab.openerId;
+  if (openerId && findTab(tabs, openerId) && tabs.tabs.length > 1) {
+    const frame = tabFrames.get(tab.id);
+    frame?.remove();
+    tabFrames.delete(tab.id);
+    closeTab(tabs, tab.id);
+    switchTab(tabs, openerId);
+    showActiveFrame();
+    await navigate(returnUrl, { push: false });
+    setStatus("Disqus login finished — returned to the previous page");
+    return true;
+  }
+  tab.sawDisqusLogin = false;
+  await navigate(returnUrl, { push: true });
+  setStatus("Disqus login finished — returned to the previous page");
+  return true;
+}
+
+function onBrowserLoad(frame) {
+  if (frame !== els.browser && frame.dataset.tabId !== tabs.activeId) return;
+  sendSettings();
+  try {
+    const href = frame.contentWindow?.location?.href || "";
+    if (!href || href === "about:blank") return;
+    const logicalFromFrame =
+      frame.contentDocument?.documentElement?.getAttribute("data-sh1tp0st3r-page") ||
+      (href.includes("/proxy?url=") ? new URL(href).searchParams.get("url") : "");
+    if (href.includes("/proxy?url=") || logicalFromFrame) {
+      const url = logicalFromFrame || new URL(href).searchParams.get("url");
+      const doc = frame.contentDocument;
+      const locked = doc?.querySelector("h1")?.textContent === "Domain Locked";
+      if (locked) {
+        const blockedUrl = doc.querySelectorAll("p")[1]?.textContent || url || href;
+        openLockSheet(blockedUrl);
+        frame.src = proxySrc(nav.current);
+        updateChrome();
+        return;
+      }
+      if (url) {
+        nav.current = url;
+        persistActiveTab();
+        updateChrome();
+        renderLoginFill();
+        maybeBounceDisqusLogin(url, frame.contentWindow?.location?.hash || "");
+      }
+    } else if (href && !href.startsWith(location.origin)) {
+      openLockSheet(href);
+      frame.src = proxySrc(nav.current);
+      updateChrome();
+    }
+  } catch {
+    openLockSheet("An ad or external page tried to leave lastmovieoutpost.com / disqus.com.");
+    frame.src = proxySrc(nav.current);
+    updateChrome();
+  }
+}
+
 els.form.addEventListener("submit", (event) => {
   event.preventDefault();
   const value = els.input.value.trim();
@@ -1159,11 +1569,13 @@ els.form.addEventListener("submit", (event) => {
 els.back.onclick = () => {
   if (nav.index <= 0) return;
   nav.index -= 1;
+  persistActiveTab();
   navigate(nav.stack[nav.index], { push: false });
 };
 els.forward.onclick = () => {
   if (nav.index >= nav.stack.length - 1) return;
   nav.index += 1;
+  persistActiveTab();
   navigate(nav.stack[nav.index], { push: false });
 };
 els.reload.onclick = () => {
@@ -1190,36 +1602,10 @@ els.tabs.addEventListener("click", (event) => {
   if (button) setTab(button.dataset.tab);
 });
 
-  els.browser.addEventListener("load", () => {
-  sendSettings();
-  try {
-    const href = els.browser.contentWindow?.location?.href || "";
-    if (href.includes("/proxy?url=")) {
-      const url = new URL(href).searchParams.get("url");
-      const doc = els.browser.contentDocument;
-      const locked = doc?.querySelector("h1")?.textContent === "Domain Locked";
-      if (locked) {
-        const blockedUrl = doc.querySelectorAll("p")[1]?.textContent || url || href;
-        openLockSheet(blockedUrl);
-        els.browser.src = proxySrc(nav.current);
-        updateChrome();
-        return;
-      }
-      if (url) {
-        nav.current = url;
-        updateChrome();
-      }
-    } else if (href && !href.startsWith(location.origin)) {
-      openLockSheet(href);
-      els.browser.src = proxySrc(nav.current);
-      updateChrome();
-    }
-  } catch {
-    openLockSheet("An ad or external page tried to leave lastmovieoutpost.com / disqus.com.");
-    els.browser.src = proxySrc(nav.current);
-    updateChrome();
-  }
-});
+els.browser.dataset.tabId = activeTab().id;
+els.browser.addEventListener("load", () => onBrowserLoad(els.browser));
+tabFrames.set(activeTab().id, els.browser);
+els.tabsBtn.onclick = () => renderTabSwitcher();
 
 function fromTopBrowser(event) {
   try {
@@ -1239,13 +1625,39 @@ window.addEventListener("message", (event) => {
     }
     if (data.url) nav.current = data.url;
     if (data.title) nav.title = data.title;
+    persistActiveTab();
     updateChrome();
     sendSettings();
+    renderLoginFill();
+    maybeBounceDisqusLogin(data.url || nav.current, "");
   }
   if (data.type === "navigate" && data.url) navigate(data.url);
+  if (data.type === "open-tab" && data.url) openInNewTab(data.url);
   if (data.type === "blocked" && data.url) openLockSheet(data.url);
   if (data.type === "media" && data.url) openMediaSheet(data.url);
   if (data.type === "secret-sheet") openSecretSheet(data.text || "");
+  if (data.type === "login-filled") {
+    setStatus(data.captcha ? "Filled saved login — complete the CAPTCHA, then tap Log In" : "Filled saved Disqus login");
+  }
+  if (data.type === "disqus-auth" || data.type === "disqus-auth-close" || data.type === "close-popup") {
+    const hash = data.hash || "";
+    const url = data.url || nav.current;
+    if ((data.type === "close-popup" || data.type === "disqus-auth-close") && disqusAuthHashState(hash) !== "success") {
+      const tab = activeTab();
+      if (tab?.openerId && (isDisqusLoginUrl(tab.url) || tab.sawDisqusLogin)) {
+        const returnUrl = pickLoginReturnUrl([tab.loginReturnUrl, findTab(tabs, tab.openerId)?.url, LMO_HOME]);
+        const frame = tabFrames.get(tab.id);
+        frame?.remove();
+        tabFrames.delete(tab.id);
+        closeTab(tabs, tab.id);
+        switchTab(tabs, tab.openerId);
+        showActiveFrame();
+        navigate(returnUrl, { push: false });
+      }
+      return;
+    }
+    maybeBounceDisqusLogin(url, hash);
+  }
 });
 
 if ("serviceWorker" in navigator) {

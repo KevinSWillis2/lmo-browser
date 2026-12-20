@@ -41,7 +41,28 @@
     } catch {
       /* ignore */
     }
+    try {
+      const page = new URL(PAGE_URL);
+      if (location.pathname && location.pathname !== "/proxy") {
+        return page.origin + location.pathname + location.search + location.hash;
+      }
+    } catch {
+      /* ignore */
+    }
     return PAGE_URL;
+  }
+
+  function restoreLogicalPath() {
+    try {
+      if (location.pathname !== "/proxy") return;
+      const logical = new URL(currentLogicalUrl());
+      const next = logical.pathname + logical.search + location.hash;
+      if (next && next !== location.pathname + location.search + location.hash) {
+        history.replaceState(history.state, "", next);
+      }
+    } catch {
+      /* keep the proxy URL if history is locked */
+    }
   }
 
   function absolutize(href) {
@@ -397,6 +418,17 @@
     post({ type: "jumped" });
   }
 
+  function revealDisqusHome() {
+    if (!/disqus\.com\/home\//i.test(currentLogicalUrl())) return;
+    document.body?.classList.remove("home-drawer");
+    document.querySelectorAll(".viewport").forEach((node) => {
+      node.style.visibility = "visible";
+      node.style.opacity = "1";
+      node.style.pointerEvents = "";
+      node.removeAttribute("data-s1p-hijack");
+    });
+  }
+
   function stripFrameLocks() {
     document.querySelectorAll('meta[http-equiv]').forEach((meta) => {
       const equiv = String(meta.getAttribute("http-equiv") || "").toLowerCase();
@@ -410,6 +442,10 @@
     style.id = "s1p-inject-style";
     style.textContent = `
       html, body { max-width: 100% !important; overflow-x: hidden !important; }
+      body.home-drawer .viewport, body.home-drawer .container-page .viewport {
+        visibility: visible !important;
+        opacity: 1 !important;
+      }
       img, video, iframe, table, .wp-block-image, .entry-content { max-width: 100% !important; }
       iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe#dsq-app, iframe[title*="Disqus"] { min-height: 72vh !important; width: 100% !important; }
       img, video { height: auto; }
@@ -457,7 +493,8 @@
       if (isBrowsable(absolute)) {
         event.preventDefault();
         event.stopPropagation();
-        post({ type: "navigate", url: absolute });
+        const blank = String(anchor.getAttribute("target") || "").toLowerCase() === "_blank";
+        post({ type: blank ? "open-tab" : "navigate", url: absolute });
         return;
       }
       event.preventDefault();
@@ -516,6 +553,10 @@
       encryptComposerInPlace();
       forwardToFrames(data);
     }
+    if (data.type === "fill-login") {
+      fillDisqusLogin(data);
+      forwardToFrames(data);
+    }
   });
 
   function forwardToFrames(data) {
@@ -543,6 +584,7 @@
     }
     applyPeopleRules();
     neutralizeHijacks();
+    revealDisqusHome();
   });
 
   function insertIntoComposer(text) {
@@ -750,6 +792,7 @@
     const vh = window.innerHeight || 1;
     document.querySelectorAll("body *").forEach((el) => {
       if (isOurUi(el)) return;
+      if (el.matches?.(".viewport, .container-page, #container-page, .home-drawer")) return;
       const style = getComputedStyle(el);
       if (style.position !== "fixed" && style.position !== "sticky") return;
       const rect = el.getBoundingClientRect();
@@ -770,13 +813,13 @@
     });
   }
 
-  function interceptExternal(url) {
+  function interceptExternal(url, { newTab = false } = {}) {
     const target = String(url || "");
     if (!target || target === "about:blank") return true;
     try {
       const absolute = new URL(target, currentLogicalUrl()).href;
       if (isBrowsable(absolute)) {
-        post({ type: "navigate", url: absolute });
+        post({ type: newTab ? "open-tab" : "navigate", url: absolute });
         return true;
       }
       if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
@@ -788,10 +831,58 @@
     }
   }
 
+  function makePopupProxy() {
+    const proxy = {
+      closed: false,
+      opener: window,
+      close() {
+        proxy.closed = true;
+        post({ type: "close-popup" });
+      },
+      focus() {},
+      blur() {},
+      postMessage() {},
+    };
+    const locationObj = {
+      assign(url) {
+        locationObj.href = url;
+      },
+      replace(url) {
+        locationObj.href = url;
+      },
+      toString() {
+        return locationObj.href;
+      },
+    };
+    let href = "about:blank";
+    Object.defineProperty(locationObj, "href", {
+      configurable: true,
+      get() {
+        return href;
+      },
+      set(url) {
+        href = String(url || "about:blank");
+        if (href && href !== "about:blank") interceptExternal(href, { newTab: true });
+      },
+    });
+    Object.defineProperty(proxy, "location", {
+      configurable: true,
+      get() {
+        return locationObj;
+      },
+      set(url) {
+        locationObj.href = url;
+      },
+    });
+    return proxy;
+  }
+
   function guardPopups() {
     window.open = function (url) {
-      interceptExternal(url);
-      return null;
+      const target = String(url || "");
+      if (!target || target === "about:blank") return makePopupProxy();
+      interceptExternal(target, { newTab: true });
+      return makePopupProxy();
     };
     try {
       const assign = window.location.assign.bind(window.location);
@@ -938,6 +1029,71 @@
     }
   }
 
+  function isDisqusLoginPage() {
+    return /disqus\.com\/(?:next\/login|profile\/login)/i.test(currentLogicalUrl());
+  }
+
+  function fillDisqusLogin(data) {
+    if (!isDisqusLoginPage() && !document.querySelector("#auth-form, input[name='username'], input[name='password']")) {
+      return false;
+    }
+    const username =
+      document.querySelector("#username") ||
+      document.querySelector('input[name="username"]') ||
+      document.querySelector('input[type="email"]');
+    const password =
+      document.querySelector("#password") ||
+      document.querySelector('input[name="password"]') ||
+      document.querySelector('input[type="password"]');
+    if (!username || !password) return false;
+    username.focus();
+    username.value = String(data.username || "");
+    username.dispatchEvent(new Event("input", { bubbles: true }));
+    username.dispatchEvent(new Event("change", { bubbles: true }));
+    password.focus();
+    password.value = String(data.password || "");
+    password.dispatchEvent(new Event("input", { bubbles: true }));
+    password.dispatchEvent(new Event("change", { bubbles: true }));
+    const captcha = Boolean(
+      document.querySelector(".g-recaptcha, iframe[src*='recaptcha'], textarea[name='g-recaptcha-response']")
+    );
+    if (data.submit && !captcha) {
+      const form = document.querySelector("#auth-form") || username.form;
+      if (form?.requestSubmit) form.requestSubmit();
+      else form?.submit();
+    }
+    post({ type: "login-filled", captcha, submitted: Boolean(data.submit && !captcha) });
+    return true;
+  }
+
+  function watchDisqusAuth() {
+    const report = () => {
+      if (!/disqus\.com\/(?:next\/login|profile\/login|next\/login-success|_ax\/)/i.test(currentLogicalUrl() + location.hash)) {
+        if (!/!auth(?::|%3A)/i.test(location.hash)) return;
+      }
+      post({
+        type: "disqus-auth",
+        url: currentLogicalUrl(),
+        hash: location.hash || "",
+      });
+    };
+    window.addEventListener("hashchange", report);
+    report();
+    const originalClose = window.close.bind(window);
+    window.close = function () {
+      post({
+        type: "disqus-auth-close",
+        url: currentLogicalUrl(),
+        hash: location.hash || "",
+      });
+      try {
+        originalClose();
+      } catch {
+        /* tab close is handled by the shell */
+      }
+    };
+  }
+
   function parseBusMessage(data) {
     if (data && typeof data === "object") return data;
     if (typeof data !== "string") return null;
@@ -1008,9 +1164,11 @@
     );
   }
 
+  restoreLogicalPath();
   installAssetProxy();
   installDisqusFrameBoot();
   installMessageProxy();
+  watchDisqusAuth();
   stripFrameLocks();
 
   function boot() {
@@ -1021,6 +1179,7 @@
     scanEmbeds(document);
     scanAds(document);
     neutralizeHijacks();
+    revealDisqusHome();
     applyPeopleRules();
     observer.observe(document.documentElement, { childList: true, subtree: true });
     loadEnhancers();
