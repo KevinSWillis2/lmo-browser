@@ -1,4 +1,4 @@
-const CACHE = "sh1tp0st3r-shell-v15";
+const CACHE = "sh1tp0st3r-shell-v16";
 const SHELL = [
   "/",
   "/index.html",
@@ -13,6 +13,11 @@ const SHELL = [
   "/js/tabs.js",
   "/js/disqus-auth.js",
   "/js/disqus-accounts.js",
+  "/js/hosts.js",
+  "/js/blocked-nav.js",
+  "/js/composer-tools.js",
+  "/js/audio-unlock.js",
+  "/js/browse-nav.js",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -33,6 +38,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith("/proxy") || url.pathname.startsWith("/api/")) return;
+  if (event.request.headers.get("range")) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
   event.respondWith(
     fetch(event.request)
       .then((response) => {

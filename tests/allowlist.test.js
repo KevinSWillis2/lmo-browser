@@ -17,14 +17,28 @@ import {
   formatDriveShareUrl,
 } from "../lib/drive.js";
 
-test("locks browsing to LMO and Disqus", () => {
+test("locks browsing to LMO, Disqus, and allowlisted social hosts", () => {
   assert.equal(isLmoHost("lastmovieoutpost.com"), true);
   assert.equal(isLmoHost("www.lastmovieoutpost.com"), true);
   assert.equal(isBrowsableHost("disqus.com"), true);
   assert.equal(isBrowsableHost("lastmovieoutpost.disqus.com"), true);
   assert.equal(isBrowsableHost("disq.us"), true);
+  assert.equal(isBrowsableHost("rumble.com"), true);
+  assert.equal(isBrowsableHost("www.rumble.com"), true);
+  assert.equal(isBrowsableHost("x.com"), true);
+  assert.equal(isBrowsableHost("twitter.com"), true);
+  assert.equal(isBrowsableHost("mobile.twitter.com"), true);
+  assert.equal(isBrowsableHost("t.co"), true);
+  assert.equal(isBrowsableHost("instagram.com"), true);
+  assert.equal(isBrowsableHost("www.instagram.com"), true);
+  assert.equal(isBrowsableHost("facebook.com"), true);
+  assert.equal(isBrowsableHost("m.facebook.com"), true);
+  assert.equal(isBrowsableHost("fb.com"), true);
   assert.equal(isBrowsableHost("example.com"), false);
   assert.equal(isAllowedProxyHost("c.disquscdn.com"), true);
+  assert.equal(isAllowedProxyHost("pbs.twimg.com"), true);
+  assert.equal(isAllowedProxyHost("scontent.cdninstagram.com"), true);
+  assert.equal(isAllowedProxyHost("scontent.xx.fbcdn.net"), true);
   assert.equal(isAllowedProxyHost("evil.example"), false);
 });
 
@@ -32,6 +46,12 @@ test("classifies navigation and media", () => {
   assert.equal(classifyNavigation("https://lastmovieoutpost.com/foo/").kind, "browse");
   assert.equal(classifyNavigation("https://disqus.com/home/forum/lastmovieoutpost/").kind, "browse");
   assert.equal(classifyNavigation("https://www.bitchute.com/video/kstcKMciM25T/").kind, "media");
+  assert.equal(classifyNavigation("https://rumble.com/v7fimj8-free-access-restored-remastered-enhanced.html").kind, "browse");
+  assert.equal(classifyNavigation("https://x.com/LastMovieOutpost/status/1").kind, "browse");
+  assert.equal(classifyNavigation("https://twitter.com/LastMovieOutpost").kind, "browse");
+  assert.equal(classifyNavigation("https://t.co/abc123").kind, "browse");
+  assert.equal(classifyNavigation("https://www.instagram.com/reel/AbC123xyz/").kind, "browse");
+  assert.equal(classifyNavigation("https://www.facebook.com/watch/?v=10153231379946729").kind, "browse");
   assert.equal(classifyNavigation("https://example.com/out").kind, "blocked");
   assert.equal(
     classifyNavigation("https://drive.google.com/file/d/1IF_xefBFz9DlX22kLSpnSgPEXrF_FcRp/view?usp=sharing#sh1tp0st3r-audio").kind,

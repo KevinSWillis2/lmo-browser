@@ -47,8 +47,32 @@ function injectSrc() {
 }
 
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, app: "Sh1tP0$t3r", lock: ["lastmovieoutpost.com", "disqus.com"] });
+  res.json({
+    ok: true,
+    app: "Sh1tP0$t3r",
+    lock: [
+      "lastmovieoutpost.com",
+      "disqus.com",
+      "rumble.com",
+      "x.com",
+      "twitter.com",
+      "instagram.com",
+      "facebook.com",
+    ],
+  });
 });
+
+app.use(
+  "/sounds",
+  express.static(path.join(__dirname, "public", "sounds"), {
+    fallthrough: false,
+    setHeaders(res) {
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Content-Type", "audio/mpeg");
+    },
+  })
+);
 
 app.get("/api/classify", (req, res) => {
   res.json(classifyNavigation(String(req.query.url || "")));
@@ -177,6 +201,7 @@ async function handleProxy(req, res) {
       return;
     }
     res.setHeader("X-Sh1tp0st3r-Blocked", "1");
+    res.setHeader("X-Sh1tp0st3r-Blocked-Url", String(error.blockedUrl || req.query.url || ""));
     res.status(status).type("html").send(blockedDocument(error.blockedUrl || req.query.url, error.message));
   }
 }
@@ -199,10 +224,19 @@ app.get("*", (_req, res) => {
 });
 
 function blockedDocument(url, message) {
-  return `<!DOCTYPE html><html><body style="background:#07080c;color:#eef2e8;font-family:sans-serif;padding:24px">
+  const safeUrl = escapeHtml(url || "");
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Domain Locked</title></head>
+  <body style="background:#07080c;color:#eef2e8;font-family:sans-serif;padding:24px">
     <h1>Domain Locked</h1>
-    <p>${escapeHtml(message || "This URL is outside lastmovieoutpost.com and disqus.com.")}</p>
-    <p>${escapeHtml(url || "")}</p>
+    <p>${escapeHtml(message || "This URL is outside the Sh1tP0$t3r allowlist.")}</p>
+    <p>${safeUrl}</p>
+    <script>
+      (function () {
+        var payload = { source: "sh1tp0st3r-inject", type: "blocked-frame", url: ${JSON.stringify(String(url || ""))}, background: true };
+        try { window.top.postMessage(payload, "*"); } catch (e) {}
+        try { window.parent.postMessage(payload, "*"); } catch (e) {}
+      })();
+    </script>
   </body></html>`;
 }
 

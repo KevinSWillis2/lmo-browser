@@ -28,3 +28,11 @@ test("clicking LMO article links resolves to in-app navigation", () => {
   assert.equal(relative.kind, "navigate");
   assert.equal(relative.url, "https://lastmovieoutpost.com/review-dune-part-3/");
 });
+
+test("allowlisted social links resolve to in-app navigation", () => {
+  assert.equal(resolveEmbeddedNavigation("https://rumble.com/vabc-clip.html").kind, "navigate");
+  assert.equal(resolveEmbeddedNavigation("https://x.com/user/status/1").kind, "navigate");
+  assert.equal(resolveEmbeddedNavigation("https://www.instagram.com/p/AbC123xyz/").kind, "navigate");
+  assert.equal(resolveEmbeddedNavigation("https://m.facebook.com/story.php?story_fbid=1").kind, "navigate");
+  assert.equal(resolveEmbeddedNavigation("https://evil.example/phish").kind, "blocked");
+});

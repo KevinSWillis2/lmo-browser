@@ -193,20 +193,24 @@ export function speakFallback(text, hint = "female") {
   return true;
 }
 
+export function resolveVoteFromTarget(target) {
+  return voteDirectionFromEvent({ target });
+}
+
 export async function playVoiceAction(action) {
   if (!action) return { ok: false, mode: "none" };
-  if (action.clip && typeof Audio !== "undefined") {
-    try {
-      const audio = new Audio(action.clip);
-      audio.playsInline = true;
-      await audio.play();
-      return { ok: true, mode: "clip", clip: action.clip, speech: action.speech };
-    } catch {
-      /* fall through to speech synthesis */
-    }
+  const { playClip, unlockAudio } = await import("./audio-unlock.js");
+  await unlockAudio();
+  if (action.clip) {
+    const played = await playClip(action.clip);
+    if (played.ok) return { ok: true, mode: "clip", clip: played.clip || action.clip, speech: action.speech };
   }
   const spoken = speakFallback(action.speech, action.speechVoice);
   return { ok: spoken, mode: spoken ? "speech" : "none", speech: action.speech };
+}
+
+export function voteTargetFromEvent(event) {
+  return voteDirectionFromEvent(event);
 }
 
 export function findCommentRoot(node) {
@@ -225,7 +229,7 @@ export function authorNameFromComment(root) {
 
 export function voteDirectionFromEvent(event) {
   const target = event.target?.closest?.(
-    "button, a, [role='button'], .vote, .vote-up, .vote-down, [data-role*='vote'], [aria-label*='ote'], [title*='ote']"
+    "button, a, [role='button'], .vote, .vote-up, .vote-down, [data-action='upvote'], [data-action='downvote'], [data-role*='vote'], [aria-label*='ote'], [title*='ote']"
   );
   if (!target) return null;
   const blob = [
