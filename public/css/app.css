@@ -140,6 +140,61 @@ button {
   background: #05060a;
 }
 
+#browser-stack {
+  position: absolute;
+  inset: 0;
+}
+
+#browser-stack.hidden {
+  display: none;
+}
+
+.browser-frame {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.browser-frame.active {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.tabcount {
+  min-width: 34px;
+  font-size: 12px;
+  font-weight: 800;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.login-fill {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 58px;
+  z-index: 9;
+  background: rgba(16, 19, 28, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.login-fill .row { flex-wrap: wrap; }
+.login-fill select { flex: 1; min-width: 0; }
+
+.tab-list { display: grid; gap: 8px; }
+.tab-list .tab-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.tab-list .tab-row.active button.tab-open {
+  outline: 2px solid var(--accent);
+}
+
 .panel {
   overflow: auto;
   -webkit-overflow-scrolling: touch;

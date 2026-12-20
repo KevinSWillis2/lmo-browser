@@ -2,7 +2,8 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyNavigation, parseHttpUrl } from "./lib/allowlist.js";
-import { getSessionId } from "./lib/cookies.js";
+import { clearDisqusCookies, getSessionId, hasDisqusAuth } from "./lib/cookies.js";
+import { isDisqusLoginUrl, shouldBounceDisqusLogin } from "./lib/disqus-auth.js";
 import { inspectDriveFile, streamDriveMedia } from "./lib/drive.js";
 import { resolveEmbed } from "./lib/embeds.js";
 import { proxyRequest } from "./lib/proxy.js";
@@ -96,6 +97,36 @@ app.get("/api/disqus/latest", async (_req, res) => {
   } catch (error) {
     res.status(502).json({ ok: false, error: error.message });
   }
+});
+
+app.get("/api/disqus/session", (req, res) => {
+  const sessionId = getSessionId(req, res);
+  res.json({ ok: true, authenticated: hasDisqusAuth(sessionId) });
+});
+
+app.post("/api/disqus/logout", (req, res) => {
+  const sessionId = getSessionId(req, res);
+  const removed = clearDisqusCookies(sessionId);
+  res.json({ ok: true, authenticated: false, removed });
+});
+
+app.get("/api/disqus/bounce", (req, res) => {
+  const sessionId = getSessionId(req, res);
+  const currentUrl = String(req.query.url || "");
+  const returnUrl = String(req.query.return || "");
+  const hash = String(req.query.hash || "");
+  const sawLogin = String(req.query.sawLogin || "") === "1" || isDisqusLoginUrl(currentUrl);
+  const loginCompleted = String(req.query.loginCompleted || "") === "1";
+  const authenticated = hasDisqusAuth(sessionId);
+  const bounce = shouldBounceDisqusLogin({
+    currentUrl,
+    hash,
+    authenticated,
+    sawLogin,
+    loginCompleted,
+    returnUrl,
+  });
+  res.json({ ok: true, bounce, authenticated, returnUrl: bounce ? returnUrl : "" });
 });
 
 app.get("/api/reader", async (req, res) => {

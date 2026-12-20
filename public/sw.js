@@ -1,4 +1,4 @@
-const CACHE = "sh1tp0st3r-shell-v12";
+const CACHE = "sh1tp0st3r-shell-v13";
 const SHELL = [
   "/",
   "/index.html",
@@ -10,6 +10,9 @@ const SHELL = [
   "/js/voice-match.js",
   "/js/secret-message.js",
   "/js/super-upvote.js",
+  "/js/tabs.js",
+  "/js/disqus-auth.js",
+  "/js/disqus-accounts.js",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
