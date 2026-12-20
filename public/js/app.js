@@ -1527,8 +1527,11 @@ function onBrowserLoad(frame) {
   try {
     const href = frame.contentWindow?.location?.href || "";
     if (!href || href === "about:blank") return;
-    if (href.includes("/proxy?url=")) {
-      const url = new URL(href).searchParams.get("url");
+    const logicalFromFrame =
+      frame.contentDocument?.documentElement?.getAttribute("data-sh1tp0st3r-page") ||
+      (href.includes("/proxy?url=") ? new URL(href).searchParams.get("url") : "");
+    if (href.includes("/proxy?url=") || logicalFromFrame) {
+      const url = logicalFromFrame || new URL(href).searchParams.get("url");
       const doc = frame.contentDocument;
       const locked = doc?.querySelector("h1")?.textContent === "Domain Locked";
       if (locked) {

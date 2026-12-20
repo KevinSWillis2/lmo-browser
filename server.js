@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyNavigation, parseHttpUrl } from "./lib/allowlist.js";
 import { clearDisqusCookies, getSessionId, hasDisqusAuth } from "./lib/cookies.js";
+import { inferProxyTarget, isAppShellPath } from "./lib/proxy-path.js";
 import { isDisqusLoginUrl, shouldBounceDisqusLogin } from "./lib/disqus-auth.js";
 import { inspectDriveFile, streamDriveMedia } from "./lib/drive.js";
 import { resolveEmbed } from "./lib/embeds.js";
@@ -169,6 +170,15 @@ async function handleProxy(req, res) {
 }
 
 app.all("/proxy", handleProxy);
+
+app.use(async (req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") return next();
+  if (isAppShellPath(req.path)) return next();
+  const target = inferProxyTarget(req.originalUrl);
+  if (!target) return next();
+  req.query.url = target;
+  return handleProxy(req, res);
+});
 
 app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"] }));
 

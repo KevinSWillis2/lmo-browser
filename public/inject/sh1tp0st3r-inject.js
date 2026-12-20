@@ -41,7 +41,28 @@
     } catch {
       /* ignore */
     }
+    try {
+      const page = new URL(PAGE_URL);
+      if (location.pathname && location.pathname !== "/proxy") {
+        return page.origin + location.pathname + location.search + location.hash;
+      }
+    } catch {
+      /* ignore */
+    }
     return PAGE_URL;
+  }
+
+  function restoreLogicalPath() {
+    try {
+      if (location.pathname !== "/proxy") return;
+      const logical = new URL(currentLogicalUrl());
+      const next = logical.pathname + logical.search + location.hash;
+      if (next && next !== location.pathname + location.search + location.hash) {
+        history.replaceState(history.state, "", next);
+      }
+    } catch {
+      /* keep the proxy URL if history is locked */
+    }
   }
 
   function absolutize(href) {
@@ -397,6 +418,17 @@
     post({ type: "jumped" });
   }
 
+  function revealDisqusHome() {
+    if (!/disqus\.com\/home\//i.test(currentLogicalUrl())) return;
+    document.body?.classList.remove("home-drawer");
+    document.querySelectorAll(".viewport").forEach((node) => {
+      node.style.visibility = "visible";
+      node.style.opacity = "1";
+      node.style.pointerEvents = "";
+      node.removeAttribute("data-s1p-hijack");
+    });
+  }
+
   function stripFrameLocks() {
     document.querySelectorAll('meta[http-equiv]').forEach((meta) => {
       const equiv = String(meta.getAttribute("http-equiv") || "").toLowerCase();
@@ -410,6 +442,10 @@
     style.id = "s1p-inject-style";
     style.textContent = `
       html, body { max-width: 100% !important; overflow-x: hidden !important; }
+      body.home-drawer .viewport, body.home-drawer .container-page .viewport {
+        visibility: visible !important;
+        opacity: 1 !important;
+      }
       img, video, iframe, table, .wp-block-image, .entry-content { max-width: 100% !important; }
       iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe#dsq-app, iframe[title*="Disqus"] { min-height: 72vh !important; width: 100% !important; }
       img, video { height: auto; }
@@ -548,6 +584,7 @@
     }
     applyPeopleRules();
     neutralizeHijacks();
+    revealDisqusHome();
   });
 
   function insertIntoComposer(text) {
@@ -755,6 +792,7 @@
     const vh = window.innerHeight || 1;
     document.querySelectorAll("body *").forEach((el) => {
       if (isOurUi(el)) return;
+      if (el.matches?.(".viewport, .container-page, #container-page, .home-drawer")) return;
       const style = getComputedStyle(el);
       if (style.position !== "fixed" && style.position !== "sticky") return;
       const rect = el.getBoundingClientRect();
@@ -1126,6 +1164,7 @@
     );
   }
 
+  restoreLogicalPath();
   installAssetProxy();
   installDisqusFrameBoot();
   installMessageProxy();
@@ -1140,6 +1179,7 @@
     scanEmbeds(document);
     scanAds(document);
     neutralizeHijacks();
+    revealDisqusHome();
     applyPeopleRules();
     observer.observe(document.documentElement, { childList: true, subtree: true });
     loadEnhancers();
