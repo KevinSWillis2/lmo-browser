@@ -66,7 +66,7 @@ npx cap open android
 - The proxy only fetches allowlisted hosts and refuses private IPs
 - Rumble embeds go through `/api/embed`, which caches `https://rumble.com/api/Media/oembed.json?url=...`
 - Facebook and Instagram sometimes refuse third-party iframes; the UI keeps a fallback card and **Open Externally**
-- Disqus login cookies are kept in a per-session server jar so proxied comment auth can persist. Login popups open as in-app tabs, and a completed Disqus login returns to the previous Last Movie Outpost page instead of looping on `/next/login/`
+- Disqus login cookies are kept in a per-session server jar so proxied comment auth can persist. Login popups open as in-app tabs. Fill writes the exact saved password, and the login tab stays open for CAPTCHA or form errors. The app returns to the previous Last Movie Outpost page only after Disqus auth actually succeeds.
 - In-app tabs: the top-bar tab count opens a switcher for allowlisted LMO/Disqus pages, including `window.open` / `target="_blank"` navigations
 - Disqus Password / Account Manager stores multiple labeled accounts in this browser's `localStorage` only, with masked passwords, one-tap Fill on the login page, and a logout/switch action that clears the proxied Disqus session
 - Google Drive prefs live in `localStorage`. The optional Connect button uses Google Identity Services in the browser; this server never stores OAuth secrets or user media

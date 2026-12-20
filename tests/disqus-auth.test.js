@@ -4,6 +4,7 @@ import {
   disqusAuthHashState,
   isDisqusLoginSuccessUrl,
   isDisqusLoginUrl,
+  loginPageLooksFailed,
   pickLoginReturnUrl,
   shouldBounceDisqusLogin,
 } from "../public/js/disqus-auth.js";
@@ -33,7 +34,56 @@ test("reads Disqus popup auth hash states", () => {
   assert.equal(serverHashState("#!auth%3Acancel"), "cancel");
 });
 
-test("bounces back to the previous LMO page after login success or a post-auth login loop", () => {
+test("does not close the login tab for an unauthenticated /next/login/ HTTP 200 reload", () => {
+  const returnUrl = "https://lastmovieoutpost.com/imdb-top-250-review-das-boot-1981/";
+  const loginUrl = "https://disqus.com/next/login/?forum=lastmovieoutpost";
+  assert.equal(
+    shouldBounceDisqusLogin({
+      currentUrl: loginUrl,
+      hash: "",
+      returnUrl,
+      sawLogin: true,
+      authenticated: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldBounceDisqusLogin({
+      currentUrl: loginUrl,
+      hash: "#!auth%3Afail",
+      returnUrl,
+      sawLogin: true,
+      authenticated: false,
+      failed: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldBounceDisqusLogin({
+      currentUrl: loginUrl,
+      hash: "",
+      returnUrl,
+      sawLogin: true,
+      authenticated: true,
+      loginCompleted: true,
+    }),
+    false
+  );
+  assert.equal(
+    serverShouldBounce({
+      currentUrl: loginUrl,
+      hash: "#!auth%3Astart",
+      returnUrl,
+      sawLogin: true,
+      authenticated: true,
+      loginCompleted: true,
+    }),
+    false
+  );
+  assert.equal(loginPageLooksFailed({ hash: "#!auth%3Afail", captcha: true }), true);
+});
+
+test("bounces back only after Disqus auth actually succeeds", () => {
   const returnUrl = "https://lastmovieoutpost.com/imdb-top-250-review-das-boot-1981/";
   assert.equal(
     shouldBounceDisqusLogin({
@@ -63,15 +113,13 @@ test("bounces back to the previous LMO page after login success or a post-auth l
     true
   );
   assert.equal(
-    serverShouldBounce({
-      currentUrl: "https://disqus.com/next/login/?forum=lastmovieoutpost",
-      hash: "#!auth%3Astart",
+    shouldBounceDisqusLogin({
+      currentUrl: "https://disqus.com/next/login-success/",
       returnUrl,
       sawLogin: true,
-      authenticated: true,
-      loginCompleted: true,
+      authenticated: false,
     }),
-    true
+    false
   );
   assert.equal(pickLoginReturnUrl(["https://disqus.com/next/login/", returnUrl]), returnUrl);
 });

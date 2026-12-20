@@ -86,17 +86,50 @@ export function accountLabel(account) {
   return account.nickname || account.username || "Disqus account";
 }
 
+export function isMaskedPassword(value) {
+  return /^[•●∙*]+$/.test(String(value || ""));
+}
+
+export function exactLoginSecret(value) {
+  const text = String(value || "");
+  if (!text || isMaskedPassword(text)) return "";
+  return text;
+}
+
+export function setNativeFieldValue(field, value) {
+  if (!field) return;
+  const next = String(value ?? "");
+  try {
+    const proto = globalThis.HTMLInputElement?.prototype;
+    const desc = proto && Object.getOwnPropertyDescriptor(proto, "value");
+    if (desc?.set) desc.set.call(field, next);
+    else field.value = next;
+  } catch {
+    field.value = next;
+  }
+}
+
+function isFillableInput(node) {
+  if (!node) return false;
+  const tag = String(node.tagName || "INPUT").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || typeof node.value === "string";
+}
+
 export function findLoginFields(root = globalThis.document) {
   if (!root?.querySelector) return { username: null, password: null, form: null, captcha: false };
-  const username =
-    root.querySelector("#username") ||
-    root.querySelector('input[name="username"]') ||
-    root.querySelector('input[type="email"]') ||
-    root.querySelector('input[autocomplete="username"]');
-  const password =
-    root.querySelector("#password") ||
-    root.querySelector('input[name="password"]') ||
-    root.querySelector('input[type="password"]');
+  const usernameCandidates = [
+    root.querySelector('input[name="username"]'),
+    root.querySelector("#username"),
+    root.querySelector('input[type="email"]'),
+    root.querySelector('input[autocomplete="username"]'),
+  ];
+  const passwordCandidates = [
+    root.querySelector('input[name="password"]'),
+    root.querySelector('input[type="password"]'),
+    root.querySelector("#password"),
+  ];
+  const username = usernameCandidates.find(isFillableInput) || null;
+  const password = passwordCandidates.find(isFillableInput) || null;
   const form = root.querySelector("#auth-form") || username?.form || password?.form || null;
   const captcha = Boolean(
     root.querySelector(".g-recaptcha, iframe[src*='recaptcha'], textarea[name='g-recaptcha-response'], #error-message")
@@ -120,12 +153,22 @@ export function fillLoginForm(root, { username, password } = {}, { submit = fals
   if (!fields.username || !fields.password) {
     return { ok: false, error: "Disqus login fields were not found.", captcha: fields.captcha };
   }
+  const userValue = String(username || "");
+  const passValue = exactLoginSecret(password);
+  if (!passValue) {
+    return { ok: false, error: "Saved password is missing or masked.", captcha: fields.captcha };
+  }
   fields.username.focus?.();
-  fields.username.value = String(username || "");
+  setNativeFieldValue(fields.username, "");
+  setNativeFieldValue(fields.username, userValue);
   fireFieldEvents(fields.username);
   fields.password.focus?.();
-  fields.password.value = String(password || "");
+  setNativeFieldValue(fields.password, "");
+  setNativeFieldValue(fields.password, passValue);
   fireFieldEvents(fields.password);
+  if (fields.password.value !== passValue) {
+    setNativeFieldValue(fields.password, passValue);
+  }
   const captcha = fields.captcha;
   let submitted = false;
   if (submit && !captcha && fields.form) {
@@ -134,11 +177,13 @@ export function fillLoginForm(root, { username, password } = {}, { submit = fals
     submitted = true;
   }
   return {
-    ok: true,
+    ok: fields.username.value === userValue && fields.password.value === passValue,
     captcha,
     submitted,
     username: fields.username.value,
-    passwordFilled: Boolean(fields.password.value),
+    password: fields.password.value,
+    passwordLength: String(fields.password.value || "").length,
+    passwordFilled: fields.password.value === passValue,
   };
 }
 

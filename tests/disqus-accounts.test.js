@@ -5,6 +5,7 @@ import {
   addAccount,
   deleteAccount,
   fillLoginForm,
+  isMaskedPassword,
   loadAccounts,
   maskPassword,
   publicAccountView,
@@ -93,11 +94,27 @@ test("adds, edits, and deletes saved Disqus accounts", () => {
   assert.equal(validateAccount({ username: "", password: "x" }).ok, false);
 });
 
+test("fills the exact saved password without masking, doubling, or length drift", () => {
+  const root = fakeRoot();
+  const filled = fillLoginForm(root, { username: "lmo-fan", password: "12345678" }, { submit: false });
+  assert.equal(filled.ok, true);
+  assert.equal(filled.password, "12345678");
+  assert.equal(filled.passwordLength, 8);
+  assert.equal(root.querySelector('input[name="password"]').value, "12345678");
+  const again = fillLoginForm(root, { username: "lmo-fan", password: "12345678" }, { submit: false });
+  assert.equal(again.passwordLength, 8);
+  assert.equal(again.password, "12345678");
+  assert.equal(isMaskedPassword("••••••••"), true);
+  const masked = fillLoginForm(root, { username: "lmo-fan", password: "••••••••" }, { submit: false });
+  assert.equal(masked.ok, false);
+});
+
 test("fills Disqus login fields and does not submit through a CAPTCHA", () => {
   const root = fakeRoot();
   const filled = fillLoginForm(root, { username: "lmo-fan", password: "secret-one" }, { submit: false });
   assert.equal(filled.ok, true);
   assert.equal(filled.username, "lmo-fan");
+  assert.equal(filled.password, "secret-one");
   assert.equal(root.form.submitted, false);
   assert.equal(root.events.some((entry) => entry[1] === "input"), true);
   assert.equal(root.events.some((entry) => entry[1] === "change"), true);
