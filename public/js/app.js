@@ -202,7 +202,7 @@ async function classify(url) {
   return response.json();
 }
 
-async function navigate(url, { push = true, tab } = {}) {
+async function navigate(url, { push = true, tab, reload = false } = {}) {
   const result = await classify(url);
   if (result.kind === "browse") {
     if (push) pushHistory(result.url);
@@ -225,6 +225,7 @@ async function navigate(url, { push = true, tab } = {}) {
     }
     showBrowser();
     const src = proxySrc(result.url);
+    if (reload) els.browser.src = "about:blank";
     els.browser.src = src;
     updateChrome();
     sendSettings();
@@ -1331,14 +1332,26 @@ function bindAccountManager(root) {
   });
 }
 
+function notifyDisqusLogout() {
+  const payload = { source: "sh1tp0st3r-shell", type: "disqus-logout" };
+  for (const frame of tabFrames.values()) {
+    try {
+      frame.contentWindow?.postMessage(payload, "*");
+    } catch {
+      /* frame not ready */
+    }
+  }
+}
+
 async function switchDisqusAccount(accountId) {
   try {
-    await fetch("/api/disqus/logout", { method: "POST" });
+    await fetch("/api/disqus/logout", { method: "POST", credentials: "same-origin" });
   } catch {
     /* local logout still continues */
   }
+  notifyDisqusLogout();
   const loginUrl = "https://disqus.com/next/login/?forum=lastmovieoutpost";
-  await navigate(loginUrl);
+  await navigate(loginUrl, { reload: true });
   if (accountId) fillActiveLogin(accountId, { submit: false });
   else renderLoginFill();
   setStatus("Disqus session cleared. Pick a saved account to fill.");
@@ -1537,12 +1550,15 @@ async function maybeBounceDisqusLogin(url, hash = "", extra = {}) {
     closeTab(tabs, tab.id);
     switchTab(tabs, openerId);
     showActiveFrame();
-    await navigate(returnUrl, { push: false });
+    showBrowser();
+    await navigate(returnUrl, { push: false, reload: true });
     setStatus("Disqus login finished — returned to the previous page");
     return true;
   }
   tab.sawDisqusLogin = false;
-  await navigate(returnUrl, { push: true });
+  showActiveFrame();
+  showBrowser();
+  await navigate(returnUrl, { push: true, reload: true });
   setStatus("Disqus login finished — returned to the previous page");
   return true;
 }
@@ -1660,7 +1676,10 @@ window.addEventListener("message", (event) => {
     renderLoginFill();
     maybeBounceDisqusLogin(data.url || nav.current, data.hash || "", data);
   }
-  if (data.type === "navigate" && data.url) navigate(data.url);
+  if (data.type === "navigate" && data.url) {
+    if (isDisqusLoginUrl(data.url) && isLmoUrl(nav.current)) openInNewTab(data.url);
+    else navigate(data.url);
+  }
   if (data.type === "open-tab" && data.url) openInNewTab(data.url);
   if (data.type === "blocked" && data.url) openLockSheet(data.url);
   if (data.type === "media" && data.url) openMediaSheet(data.url);
@@ -1684,7 +1703,7 @@ window.addEventListener("message", (event) => {
           closeTab(tabs, tab.id);
           switchTab(tabs, tab.openerId);
           showActiveFrame();
-          navigate(returnUrl, { push: false });
+          navigate(returnUrl, { push: false, reload: true });
         }
         return;
       }
@@ -1699,6 +1718,25 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
+function patchShellPostMessage() {
+  if (window.__s1pPostMessagePatched) return;
+  const original = window.postMessage.bind(window);
+  window.postMessage = function (message, targetOrigin, transfer) {
+    let origin = targetOrigin;
+    try {
+      if (typeof origin === "string" && origin !== "*" && origin !== window.location.origin) {
+        origin = window.location.origin;
+      }
+    } catch {
+      origin = "*";
+    }
+    if (transfer !== undefined) return original(message, origin, transfer);
+    return original(message, origin);
+  };
+  window.__s1pPostMessagePatched = true;
+}
+
+patchShellPostMessage();
 persist();
 setupRefresh();
 navigate(LMO_HOME, { push: true, tab: "lmo" });
