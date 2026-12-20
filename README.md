@@ -1,0 +1,73 @@
+# Sh1tP0$t3r
+
+Mobile-first locked browser for **Last Movie Outpost** (`lastmovieoutpost.com`) and **Disqus** (`*.disqus.com`, `disq.us`, and Disqus CDN assets). Built as a PWA so it runs in iPhone/Android browsers, with Capacitor config ready for later native packaging.
+
+## What it does
+
+- Domain lock with mobile chrome: Back, Forward, Reload, `LOCKED: LMO + DISQUS`, and a URL bar that only accepts LMO or Disqus addresses
+- Bottom tabs: **LMO**, **Disqus**, **Pinned**, **Tools**
+- Express proxy/rewriter that fetches allowed pages, strips `X-Frame-Options` / restrictive CSP, rewrites links and assets, and injects `sh1tp0st3r-inject.js`
+- Inline embeds for BitChute, Rumble (server-side oEmbed), Facebook, Instagram, YouTube/Shorts, and direct image/video/GIF URLs
+- Reader + Disqus viewer fallback when live proxying hits a challenge or you want a cleaner article layout. Nested Disqus comments boot inside the locked browser, including Super Upvote on real upvote buttons
+- Local shitpost tools: auto-refresh, jump to newest, highlights/mutes, compact mode, meme drawer, pinned threads
+- User-owned Google Drive media: Audio/Video (`.mp3` `.m4a` `.mp4` `.mov` `.webm`) and GIF/Image (`.gif` `.png` `.jpg` `.jpeg` `.webp`, 25 MB max) upload to the user's own Drive folder, optionally with a browser OAuth Client ID (`drive.file` scope). Disqus comments expand public Drive links into inline players/viewers with a Drive badge
+- Ads stay visible so LMO stays supported, but `sh1tp0st3r-inject.js` wraps common ad slots in a swipe-to-dismiss shell and an anti-click-hijack shield that requires an explicit Open Ad tap. Popups and off-site ad redirects still hit the domain lock
+- Disqus Chat FX: `{boom}`, `{throb}`, `{melt}`, `{flip}`, `{shake}`, `{rainbow}`, `{confetti}`, and `{spoiler}` markup becomes tap-to-replay animated text. Tools includes a composer and live tester
+- Bundled upvote/downvote voice reactions for LMO regulars, with fuzzy name matching and a Tools soundboard / name-match tester. Extra people and aliases can be added in Tools
+- Per-post Secret Message: encrypt a reply with AES-GCM into `[[SH1T:v1:...]]` before it hits Disqus, then auto-decrypt it inside Sh1tP0$t3r as dark-purple monospace text. Optional custom group passphrase lives in Tools
+- Super Upvote Arcade Combo Mode: the first Disqus upvote tap votes normally, and later mashes keep that upvote while firing growing heat colors, confetti, arcade chimes, and combo score flashes. Tools includes a Super Upvote Masher demo. Long-press or the tiny reset control clears the combo so a real un-upvote can go through
+
+## Run locally
+
+```bash
+npm install
+npm start
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). On a phone, use the same host on your LAN or add the PWA to the home screen.
+
+```bash
+npm test
+```
+
+## PWA
+
+`public/manifest.json`, service worker, safe-area CSS, and `100dvh` layout are already wired. In Safari/Chrome use **Add to Home Screen**.
+
+## Capacitor (future iOS / Android)
+
+The static `public/` folder is the web UI. Native shells still need the Node proxy, so host this server first, then point Capacitor at that origin.
+
+```bash
+npm install @capacitor/core @capacitor/cli @capacitor/ios @capacitor/android
+npx cap add ios
+npx cap add android
+```
+
+Edit `capacitor.config.ts` and set:
+
+```ts
+server: {
+  url: "https://your-hosted-sh1tp0st3r.example",
+  androidScheme: "https",
+}
+```
+
+Then:
+
+```bash
+npx cap sync
+npx cap open ios
+npx cap open android
+```
+
+## Notes
+
+- The proxy only fetches allowlisted hosts and refuses private IPs
+- Rumble embeds go through `/api/embed`, which caches `https://rumble.com/api/Media/oembed.json?url=...`
+- Facebook and Instagram sometimes refuse third-party iframes; the UI keeps a fallback card and **Open Externally**
+- Disqus login cookies are kept in a per-session server jar so proxied comment auth can persist
+- Google Drive prefs live in `localStorage`. The optional Connect button uses Google Identity Services in the browser; this server never stores OAuth secrets or user media
+- `/api/drive-media?id=` streams a **public** Drive file and forwards HTTP Range requests so iPhone Safari can scrub audio/video; `/api/drive-meta` reports content-type so GIF/image/audio/video render correctly
+- GIF/image Drive uploads are rejected above 25 MB
+- You are responsible for Drive quota and for setting files to Anyone with the link can view

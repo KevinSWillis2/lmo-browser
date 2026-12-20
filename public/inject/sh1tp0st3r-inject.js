@@ -1,0 +1,1040 @@
+(function () {
+  if (window.__SH1TP0ST3R_INJECTED__) return;
+  window.__SH1TP0ST3R_INJECTED__ = true;
+
+  const PAGE_URL =
+    document.currentScript?.getAttribute("data-page-url") ||
+    document.documentElement.getAttribute("data-sh1tp0st3r-page") ||
+    location.href;
+
+  const settings = {
+    compact: false,
+    highlights: {},
+    mutes: [],
+    autoEmbed: true,
+    chatFxEnabled: true,
+    voiceEnabled: true,
+    voiceRules: [],
+    secretPassphrase: "",
+  };
+
+  let chatFxApi = null;
+  let voiceApi = null;
+  let secretApi = null;
+  let superApi = null;
+
+  const seenEmbeds = new WeakSet();
+
+  function post(payload) {
+    const message = Object.assign({ source: "sh1tp0st3r-inject" }, payload);
+    try {
+      window.top.postMessage(message, "*");
+    } catch {
+      window.parent.postMessage(message, "*");
+    }
+  }
+
+  function currentLogicalUrl() {
+    try {
+      const params = new URLSearchParams(location.search);
+      if (location.pathname === "/proxy" && params.get("url")) return params.get("url");
+    } catch {
+      /* ignore */
+    }
+    return PAGE_URL;
+  }
+
+  function absolutize(href) {
+    try {
+      return new URL(href, currentLogicalUrl()).href;
+    } catch {
+      return href;
+    }
+  }
+
+  function unwrapProxy(href) {
+    try {
+      const url = new URL(href, location.href);
+      if (url.pathname === "/proxy" && url.searchParams.get("url")) {
+        return url.searchParams.get("url");
+      }
+      return url.href;
+    } catch {
+      return href;
+    }
+  }
+
+  function isBrowsable(url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return (
+        host === "lastmovieoutpost.com" ||
+        host.endsWith(".lastmovieoutpost.com") ||
+        host === "disqus.com" ||
+        host.endsWith(".disqus.com") ||
+        host === "disq.us" ||
+        host.endsWith(".disq.us")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function looksLikeMedia(url) {
+    if (/facebook\.com|fb\.watch|instagram\.com/i.test(url)) {
+      return /\/(videos|reel|reels|p|tv|watch|posts|photo|photos|share)\b|fb\.watch/i.test(url);
+    }
+    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|\.(mp4|webm|mov|mp3|m4a|gif|png|jpe?g|webp)(\?|#|$)/i.test(
+      url
+    );
+  }
+
+  function proxyAsset(url) {
+    return "/proxy?url=" + encodeURIComponent(url);
+  }
+
+  function shouldProxyAsset(url) {
+    try {
+      const parsed = new URL(url, currentLogicalUrl());
+      if (parsed.origin === location.origin) return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === "lastmovieoutpost.com" ||
+        host.endsWith(".lastmovieoutpost.com") ||
+        host === "disqus.com" ||
+        host.endsWith(".disqus.com") ||
+        host === "disq.us" ||
+        host.endsWith(".disq.us") ||
+        host === "disquscdn.com" ||
+        host.endsWith(".disquscdn.com") ||
+        host === "gravatar.com" ||
+        host.endsWith(".gravatar.com")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function proxiedAsset(url) {
+    const raw = String(url || "").trim();
+    if (!raw || raw.startsWith("/") || raw.startsWith("blob:") || raw.startsWith("data:")) {
+      return url;
+    }
+    if (!shouldProxyAsset(raw)) return url;
+    try {
+      return proxyAsset(new URL(raw, currentLogicalUrl()).href);
+    } catch {
+      return url;
+    }
+  }
+
+  function patchUrlProperty(proto, prop) {
+    const desc = Object.getOwnPropertyDescriptor(proto, prop);
+    if (!desc || typeof desc.set !== "function") return;
+    Object.defineProperty(proto, prop, {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get() {
+        return desc.get.call(this);
+      },
+      set(value) {
+        desc.set.call(this, proxiedAsset(value));
+      },
+    });
+  }
+
+  function installAssetProxy() {
+    patchUrlProperty(HTMLScriptElement.prototype, "src");
+    patchUrlProperty(HTMLIFrameElement.prototype, "src");
+    patchUrlProperty(HTMLImageElement.prototype, "src");
+    const originalSetAttribute = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+      const attr = String(name || "").toLowerCase();
+      if ((attr === "src" || attr === "href") && (this instanceof HTMLScriptElement || this instanceof HTMLIFrameElement || this instanceof HTMLImageElement || (this instanceof HTMLLinkElement && attr === "href"))) {
+        return originalSetAttribute.call(this, name, proxiedAsset(value));
+      }
+      return originalSetAttribute.call(this, name, value);
+    };
+    const originalFetch = window.fetch;
+    window.fetch = function (input, init) {
+      try {
+        const raw = typeof input === "string" ? input : input?.url;
+        const next = proxiedAsset(raw);
+        if (next && next !== raw) {
+          if (typeof input === "string") return originalFetch.call(this, next, init);
+          return originalFetch.call(this, new Request(next, input), init);
+        }
+      } catch {
+        /* fall through */
+      }
+      return originalFetch.apply(this, arguments);
+    };
+    const originalOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      return originalOpen.call(this, method, proxiedAsset(url), ...rest);
+    };
+  }
+
+  function collectMatches(root, selector) {
+    const scope = root || document;
+    const found = [];
+    if (scope.matches?.(selector)) found.push(scope);
+    scope.querySelectorAll?.(selector).forEach((node) => found.push(node));
+    return found;
+  }
+
+  function rewriteDisqusFrames(root) {
+    collectMatches(root, "iframe[src]").forEach((frame) => {
+      const current = frame.getAttribute("src") || "";
+      if (current.includes("/proxy?url=")) return;
+      const raw = unwrapProxy(current);
+      if (/disqus\.com|disq\.us|disquscdn\.com/i.test(raw)) {
+        frame.setAttribute("src", proxyAsset(raw));
+      }
+    });
+    collectMatches(root, "script[src]").forEach((script) => {
+      const current = script.getAttribute("src") || "";
+      if (!current || current.includes("/proxy?url=")) return;
+      const next = proxiedAsset(current);
+      if (next && next !== current) script.setAttribute("src", next);
+    });
+  }
+
+  async function resolveEmbed(url) {
+    const response = await fetch("/api/embed?url=" + encodeURIComponent(url));
+    return response.json();
+  }
+
+  function mediaBox(info, originalUrl) {
+    const wrap = document.createElement("div");
+    wrap.className = "s1p-embed";
+    wrap.setAttribute("data-s1p-embed", originalUrl);
+
+    const bar = document.createElement("button");
+    bar.type = "button";
+    bar.className = "s1p-embed-toggle";
+    bar.textContent = "Hide embed";
+
+    const body = document.createElement("div");
+    body.className = "s1p-embed-body";
+
+    bar.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const hidden = body.style.display === "none";
+      body.style.display = hidden ? "block" : "none";
+      bar.textContent = hidden ? "Hide embed" : "Show embed";
+    });
+
+    if (String(info.provider || "").startsWith("drive")) {
+      body.appendChild(driveBadge());
+    }
+
+    if (info.provider === "drive-audio" || info.provider === "audio") {
+      const card = document.createElement("div");
+      card.className = "s1p-drive-audio";
+      const name = document.createElement("div");
+      name.className = "s1p-drive-name";
+      name.textContent = info.filename || info.title || "Audio";
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.playsInline = true;
+      audio.setAttribute("playsinline", "");
+      audio.setAttribute("webkit-playsinline", "");
+      audio.preload = "metadata";
+      audio.src = info.streamUrl || info.embedUrl;
+      card.appendChild(name);
+      card.appendChild(audio);
+      body.appendChild(card);
+    } else if (info.provider === "drive-gif" || info.provider === "drive-image") {
+      const img = document.createElement("img");
+      img.src = info.streamUrl || info.embedUrl;
+      img.alt = info.filename || "Drive image";
+      img.loading = "lazy";
+      img.className = "s1p-drive-image";
+      img.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openLightbox(img.src, img.alt);
+      });
+      body.appendChild(img);
+    } else if (info.provider === "drive-video") {
+      const video = document.createElement("video");
+      video.src = info.streamUrl || info.embedUrl;
+      video.controls = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
+      video.preload = "metadata";
+      video.addEventListener("error", () => {
+        if (video.dataset.fallback === "1") return;
+        video.dataset.fallback = "1";
+        const iframe = document.createElement("iframe");
+        iframe.src = info.previewUrl || originalUrl;
+        iframe.allowFullscreen = true;
+        iframe.loading = "lazy";
+        video.replaceWith(iframe);
+      });
+      body.appendChild(video);
+    } else if (info.direct && (info.provider === "image" || info.provider === "gif")) {
+      const img = document.createElement("img");
+      img.src = info.embedUrl;
+      img.alt = "Embedded image";
+      img.loading = "lazy";
+      body.appendChild(img);
+    } else if (info.direct && info.provider === "video") {
+      const video = document.createElement("video");
+      video.src = info.embedUrl;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      body.appendChild(video);
+    } else if (info.embedUrl) {
+      const iframe = document.createElement("iframe");
+      iframe.src = info.embedUrl;
+      iframe.allowFullscreen = true;
+      iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+      iframe.loading = "lazy";
+      iframe.referrerPolicy = "no-referrer-when-downgrade";
+      body.appendChild(iframe);
+      if (info.provider === "facebook" || info.provider === "instagram" || info.fallback) {
+        const fallback = document.createElement("a");
+        fallback.href = originalUrl;
+        fallback.className = "s1p-embed-fallback";
+        fallback.textContent = "Open original if the embed is blank";
+        fallback.addEventListener("click", (event) => {
+          event.preventDefault();
+          post({ type: "media", url: originalUrl });
+        });
+        body.appendChild(fallback);
+      }
+    } else {
+      const fallback = document.createElement("a");
+      fallback.href = originalUrl;
+      fallback.className = "s1p-embed-fallback";
+      fallback.textContent = "Open media";
+      body.appendChild(fallback);
+    }
+
+    wrap.appendChild(bar);
+    wrap.appendChild(body);
+    return wrap;
+  }
+
+  async function enhanceLink(anchor) {
+    if (!settings.autoEmbed || seenEmbeds.has(anchor) || anchor.closest(".s1p-embed, .s1p-embed-fallback")) return;
+    const href = unwrapProxy(anchor.getAttribute("href") || anchor.href || "");
+    if (!href || !looksLikeMedia(href)) return;
+    seenEmbeds.add(anchor);
+    try {
+      const info = await resolveEmbed(href);
+      if (!info || !info.ok) return;
+      if (anchor.nextElementSibling && anchor.nextElementSibling.classList?.contains("s1p-embed")) return;
+      anchor.insertAdjacentElement("afterend", mediaBox(info, href));
+    } catch {
+      /* ignore embed failures */
+    }
+  }
+
+  function scanEmbeds(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll("a[href]").forEach((anchor) => {
+      enhanceLink(anchor);
+    });
+  }
+
+  function authorName(node) {
+    const author =
+      node.querySelector?.("[data-username], .author a, .post-header .author, .username, [class*='author']") ||
+      null;
+    if (!author) return "";
+    return (
+      author.getAttribute("data-username") ||
+      author.textContent ||
+      ""
+    )
+      .trim()
+      .replace(/\s+/g, " ");
+  }
+
+  function applyPeopleRules() {
+    const posts = document.querySelectorAll(
+      ".post, .comment, [data-role='post'], article, li[id*='post'], .forum-post, .thread-post"
+    );
+    posts.forEach((post) => {
+      const name = authorName(post);
+      if (!name) return;
+      const muted = settings.mutes.some((entry) => entry.toLowerCase() === name.toLowerCase());
+      post.classList.toggle("s1p-muted", muted);
+      const color = settings.highlights[name] || settings.highlights[name.toLowerCase()];
+      if (color) {
+        post.classList.add("s1p-highlight");
+        post.style.setProperty("--s1p-highlight", color);
+        let badge = post.querySelector(".s1p-badge");
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "s1p-badge";
+          const header = post.querySelector(".author, .post-header, header") || post;
+          header.appendChild(badge);
+        }
+        badge.textContent = name;
+        badge.style.background = color;
+      }
+    });
+  }
+
+  function applyCompact() {
+    document.documentElement.classList.toggle("s1p-compact", !!settings.compact);
+  }
+
+  function jumpToNewest() {
+    const candidates = [
+      ...document.querySelectorAll(".post, .comment, [data-role='post'], .thread-post, article"),
+    ];
+    const last = candidates[candidates.length - 1];
+    if (last) last.scrollIntoView({ behavior: "smooth", block: "end" });
+    else window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    post({ type: "jumped" });
+  }
+
+  function stripFrameLocks() {
+    document.querySelectorAll('meta[http-equiv]').forEach((meta) => {
+      const equiv = String(meta.getAttribute("http-equiv") || "").toLowerCase();
+      if (equiv === "content-security-policy" || equiv === "x-frame-options") meta.remove();
+    });
+  }
+
+  function injectStyles() {
+    if (document.getElementById("s1p-inject-style")) return;
+    const style = document.createElement("style");
+    style.id = "s1p-inject-style";
+    style.textContent = `
+      html, body { max-width: 100% !important; overflow-x: hidden !important; }
+      img, video, iframe, table, .wp-block-image, .entry-content { max-width: 100% !important; }
+      iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe#dsq-app, iframe[title*="Disqus"] { min-height: 72vh !important; width: 100% !important; }
+      img, video { height: auto; }
+      .s1p-embed { margin: 8px 0 12px; border: 1px solid #2a3144; border-radius: 12px; overflow: hidden; background: #0d1018; }
+      .s1p-embed-toggle { width: 100%; border: 0; background: #161b27; color: #b6ff3b; font: 600 12px/1.2 -apple-system, sans-serif; padding: 8px 10px; text-align: left; }
+      .s1p-embed-body iframe, .s1p-embed-body video, .s1p-embed-body img { display: block; width: 100%; max-width: 100%; border: 0; background: #000; }
+      .s1p-embed-body iframe { aspect-ratio: 16 / 9; min-height: 220px; }
+      .s1p-embed-body img { height: auto; }
+      .s1p-drive-audio { padding: 10px; background: #121722; }
+      .s1p-drive-name { color: #b6ff3b; font: 700 12px/1.3 -apple-system, sans-serif; margin-bottom: 8px; }
+      .s1p-drive-audio audio { width: 100%; }
+      .s1p-drive-badge { display: inline-flex; align-items: center; margin: 8px 10px 0; padding: 2px 7px; border-radius: 999px; background: #1a73e8; color: #fff; font: 800 10px/1.4 -apple-system, sans-serif; }
+      .s1p-drive-image { cursor: zoom-in; background: #000; }
+      .s1p-lightbox { position: fixed; inset: 0; z-index: 2147483000; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; padding: 16px; }
+      .s1p-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; }
+      .s1p-ad-shell { position: relative; margin: 8px 0; transition: transform .22s ease, opacity .22s ease, max-height .22s ease; touch-action: pan-y; }
+      .s1p-ad-shell.s1p-ad-gone { transform: translateX(110%); opacity: 0; max-height: 0; margin: 0; overflow: hidden; pointer-events: none; }
+      .s1p-ad-close { position: absolute; top: 4px; right: 4px; z-index: 6; width: 28px; height: 28px; border: 0; border-radius: 999px; background: rgba(8,10,16,.82); color: #fff; font: 700 16px/28px sans-serif; }
+      .s1p-ad-shield { position: absolute; inset: 0; z-index: 5; background: transparent; touch-action: pan-y; }
+      .s1p-ad-open { position: absolute; left: 8px; bottom: 8px; z-index: 6; border: 0; border-radius: 999px; background: #1a73e8; color: #fff; font: 700 11px/1 sans-serif; padding: 7px 10px; }
+      .s1p-ad-armed .s1p-ad-shield { display: none; }
+      .s1p-ad-confirm .s1p-ad-open { background: #b45309; }
+      .s1p-embed-fallback { display: block; padding: 8px 10px; color: #9ad0ff; font: 12px/1.3 -apple-system, sans-serif; }
+      .s1p-muted { opacity: 0.28; filter: grayscale(0.4); max-height: 3.2em; overflow: hidden; }
+      .s1p-highlight { outline: 2px solid var(--s1p-highlight, #b6ff3b); outline-offset: 2px; border-radius: 8px; }
+      .s1p-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; color: #08100a; font: 700 10px/1.4 -apple-system, sans-serif; }
+      html.s1p-compact body { font-size: 14px !important; line-height: 1.35 !important; }
+      html.s1p-compact .post, html.s1p-compact .comment, html.s1p-compact article { margin: 0 0 6px !important; padding: 6px !important; }
+      html.s1p-compact img { max-height: 180px; object-fit: contain; }
+      ${chatFxApi?.chatFxCss?.() || ""}
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      const anchor = event.target.closest && event.target.closest("a[href]");
+      if (!anchor) return;
+      const hrefAttr = anchor.getAttribute("href") || "";
+      if (!hrefAttr || hrefAttr.startsWith("#") || hrefAttr.toLowerCase().startsWith("javascript:")) return;
+      const raw = unwrapProxy(hrefAttr);
+      if (!raw || raw.startsWith("#") || raw.startsWith("javascript:")) return;
+      const absolute = absolutize(raw);
+      if (isBrowsable(absolute)) {
+        event.preventDefault();
+        event.stopPropagation();
+        post({ type: "navigate", url: absolute });
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
+      else post({ type: "blocked", url: absolute });
+    },
+    true
+  );
+
+  document.addEventListener(
+    "submit",
+    (event) => {
+      const form = event.target;
+      if (!form || !form.getAttribute) return;
+      const action = unwrapProxy(form.getAttribute("action") || currentLogicalUrl());
+      const absolute = absolutize(action);
+      if (!isBrowsable(absolute)) {
+        event.preventDefault();
+        post({ type: "blocked", url: absolute });
+      }
+    },
+    true
+  );
+
+  window.addEventListener("message", (event) => {
+    const data = event.data || {};
+    if (data.source !== "sh1tp0st3r-shell") return;
+    if (data.type === "settings") {
+      Object.assign(settings, data.settings || {});
+      applyCompact();
+      applyPeopleRules();
+      scanEmbeds(document);
+      scanChatFx(document);
+      scanSecrets(document);
+      placeSecretButtons();
+      forwardToFrames(data);
+    }
+    if (data.type === "jump-newest") jumpToNewest();
+    if (data.type === "rescan") {
+      rewriteDisqusFrames(document);
+      scanEmbeds(document);
+      scanAds(document);
+      neutralizeHijacks();
+      applyPeopleRules();
+      scanChatFx(document);
+      scanSecrets(document);
+      placeSecretButtons();
+      forwardToFrames(data);
+    }
+    if (data.type === "insert-composer" && data.text) {
+      insertIntoComposer(data.text);
+      forwardToFrames(data);
+    }
+    if (data.type === "encrypt-composer") {
+      encryptComposerInPlace();
+      forwardToFrames(data);
+    }
+  });
+
+  function forwardToFrames(data) {
+    document.querySelectorAll("iframe").forEach((frame) => {
+      try {
+        frame.contentWindow?.postMessage(data, "*");
+      } catch {
+        /* nested frame */
+      }
+    });
+  }
+
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      mutation.addedNodes.forEach((node) => {
+        if (node.nodeType !== 1) return;
+        if (node.matches?.('meta[http-equiv]')) stripFrameLocks();
+        rewriteDisqusFrames(node);
+        scanEmbeds(node);
+        scanAds(node);
+        scanChatFx(node);
+        scanSecrets(node);
+        placeSecretButtons();
+      });
+    }
+    applyPeopleRules();
+    neutralizeHijacks();
+  });
+
+  function insertIntoComposer(text) {
+    const selectors = [
+      "textarea.textarea",
+      "textarea[placeholder]",
+      "[contenteditable='true']",
+      ".public-DraftEditor-content",
+    ];
+    for (const selector of selectors) {
+      const node = document.querySelector(selector);
+      if (!node) continue;
+      node.focus();
+      if (node.isContentEditable) {
+        node.textContent = `${node.textContent || ""}${node.textContent ? " " : ""}${text}`;
+        node.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      } else {
+        const start = node.selectionStart || node.value.length;
+        const next = `${node.value.slice(0, start)}${node.value ? " " : ""}${text}${node.value.slice(start)}`;
+        node.value = next;
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      post({ type: "inserted", ok: true });
+      return true;
+    }
+    return false;
+  }
+
+  function driveBadge() {
+    const badge = document.createElement("span");
+    badge.className = "s1p-drive-badge";
+    badge.textContent = "Drive";
+    return badge;
+  }
+
+  function openLightbox(src, alt) {
+    const existing = document.querySelector(".s1p-lightbox");
+    if (existing) existing.remove();
+    const box = document.createElement("div");
+    box.className = "s1p-lightbox";
+    box.appendChild(driveBadge());
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = alt || "Drive image";
+    box.appendChild(img);
+    box.addEventListener("click", () => box.remove());
+    document.body.appendChild(box);
+  }
+
+  const AD_SELECTOR = [
+    "ins.adsbygoogle",
+    '[id*="ad-"]',
+    '[class*="ad-slot"]',
+    '[class*="ad-banner"]',
+    '[class*="adsbox"]',
+    '[id*="google_ads"]',
+    'iframe[src*="doubleclick"]',
+    'iframe[src*="googlesyndication"]',
+    'iframe[src*="adnxs"]',
+    'iframe[src*="taboola"]',
+    'iframe[src*="outbrain"]',
+    'iframe[id*="google_ads"]',
+  ].join(",");
+
+  function isOurUi(node) {
+    return Boolean(node.closest && node.closest(".s1p-embed, .s1p-ad-shell, .s1p-lightbox, .s1p-drive-badge"));
+  }
+
+  function isConsentUi(node) {
+    if (!node || node === document.body || node === document.documentElement) return false;
+    const banner = node.closest?.(
+      "#cmplz-cookiebanner-container, .cmplz-cookiebanner, .cmplz-manage-consent, #cmplz-manage-consent, .cmplz-blocked-content-container, .cc-window, .cookie-banner, .cookie-consent, #cookie-notice, #cookie-law-info-bar"
+    );
+    if (banner && banner !== document.body && banner !== document.documentElement) return true;
+    const self = `${node.id || ""} ${typeof node.className === "string" ? node.className : ""}`;
+    return /cmplz-cookiebanner|cmplz-manage-consent|cookie-banner|cookie-consent|cookie-notice/i.test(self);
+  }
+
+  function dismissAd(shell) {
+    shell.classList.add("s1p-ad-gone");
+    setTimeout(() => {
+      shell.style.display = "none";
+    }, 240);
+  }
+
+  function wrapAd(node) {
+    if (!node || node.nodeType !== 1 || isOurUi(node) || node.dataset.s1pAd === "1") return;
+    if (node === document.body || node === document.documentElement) return;
+    if (node.closest && node.closest(".s1p-ad-shell")) return;
+    if (isConsentUi(node)) return;
+    if (/disqus/i.test(node.src || node.id || "")) return;
+    node.dataset.s1pAd = "1";
+    const shell = document.createElement("div");
+    shell.className = "s1p-ad-shell";
+    node.parentNode.insertBefore(shell, node);
+    shell.appendChild(node);
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "s1p-ad-close";
+    close.setAttribute("aria-label", "Dismiss ad");
+    close.textContent = "×";
+    close.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissAd(shell);
+    });
+
+    const shield = document.createElement("div");
+    shield.className = "s1p-ad-shield";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "s1p-ad-open";
+    open.textContent = "Open Ad";
+
+    let startX = 0;
+    let startY = 0;
+    let dragging = false;
+    let confirmUntil = 0;
+    let armedUntil = 0;
+    let armTimer = 0;
+
+    function resetOpen() {
+      shell.classList.remove("s1p-ad-armed", "s1p-ad-confirm");
+      confirmUntil = 0;
+      armedUntil = 0;
+      open.textContent = "Open Ad";
+      clearTimeout(armTimer);
+    }
+
+    function arm() {
+      shell.classList.add("s1p-ad-armed");
+      shell.classList.remove("s1p-ad-confirm");
+      armedUntil = Date.now() + 5000;
+      open.textContent = "Tap ad to open";
+      clearTimeout(armTimer);
+      armTimer = setTimeout(resetOpen, 5000);
+    }
+
+    shield.addEventListener("pointerdown", (event) => {
+      startX = event.clientX;
+      startY = event.clientY;
+      dragging = true;
+    });
+    shield.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+        shell.style.transform = `translateX(${dx}px)`;
+        shell.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / 220));
+      }
+    });
+    function endSwipe(event) {
+      if (!dragging) return;
+      dragging = false;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      shell.style.transform = "";
+      shell.style.opacity = "";
+      if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy)) dismissAd(shell);
+    }
+    shield.addEventListener("pointerup", endSwipe);
+    shield.addEventListener("pointercancel", () => {
+      dragging = false;
+      shell.style.transform = "";
+      shell.style.opacity = "";
+    });
+    shield.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    open.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (shell.classList.contains("s1p-ad-armed") && Date.now() < armedUntil) {
+        resetOpen();
+        return;
+      }
+      if (shell.classList.contains("s1p-ad-confirm") && Date.now() < confirmUntil) {
+        arm();
+        return;
+      }
+      shell.classList.add("s1p-ad-confirm");
+      confirmUntil = Date.now() + 4000;
+      open.textContent = "Confirm Open Ad";
+      clearTimeout(armTimer);
+      armTimer = setTimeout(resetOpen, 4000);
+    });
+
+    shell.appendChild(shield);
+    shell.appendChild(open);
+    shell.appendChild(close);
+  }
+
+  function scanAds(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    if (scope.matches && scope.matches(AD_SELECTOR)) wrapAd(scope);
+    scope.querySelectorAll(AD_SELECTOR).forEach(wrapAd);
+  }
+
+  function neutralizeHijacks() {
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    document.querySelectorAll("body *").forEach((el) => {
+      if (isOurUi(el)) return;
+      const style = getComputedStyle(el);
+      if (style.position !== "fixed" && style.position !== "sticky") return;
+      const rect = el.getBoundingClientRect();
+      const coversMost = rect.width >= vw * 0.85 && rect.height >= vh * 0.7;
+      const invisible = Number(style.opacity) < 0.08 || style.backgroundColor === "rgba(0, 0, 0, 0)" || style.backgroundColor === "transparent";
+      if (isConsentUi(el)) return;
+      if (coversMost && (invisible || Number(style.zIndex) >= 999)) {
+        el.style.pointerEvents = "none";
+        el.setAttribute("data-s1p-hijack", "overlay");
+      }
+      const adBar =
+        rect.height > 28 &&
+        rect.height < 140 &&
+        rect.width >= vw * 0.7 &&
+        (rect.bottom > vh - 8 || rect.top < 8) &&
+        (el.matches?.(AD_SELECTOR) || el.querySelector?.(AD_SELECTOR));
+      if (adBar) wrapAd(el);
+    });
+  }
+
+  function interceptExternal(url) {
+    const target = String(url || "");
+    if (!target || target === "about:blank") return true;
+    try {
+      const absolute = new URL(target, currentLogicalUrl()).href;
+      if (isBrowsable(absolute)) {
+        post({ type: "navigate", url: absolute });
+        return true;
+      }
+      if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
+      else post({ type: "blocked", url: absolute });
+      return true;
+    } catch {
+      post({ type: "blocked", url: target });
+      return true;
+    }
+  }
+
+  function guardPopups() {
+    window.open = function (url) {
+      interceptExternal(url);
+      return null;
+    };
+    try {
+      const assign = window.location.assign.bind(window.location);
+      const replace = window.location.replace.bind(window.location);
+      window.location.assign = function (url) {
+        const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
+        if (isBrowsable(absolute) || absolute.startsWith(location.origin)) return assign(url);
+        interceptExternal(absolute);
+      };
+      window.location.replace = function (url) {
+        const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
+        if (isBrowsable(absolute) || absolute.startsWith(location.origin)) return replace(url);
+        interceptExternal(absolute);
+      };
+    } catch {
+      /* some browsers lock location methods */
+    }
+  }
+
+  function scanChatFx(root) {
+    if (!settings.chatFxEnabled || !chatFxApi) return;
+    chatFxApi.applyChatFx(root && root.querySelectorAll ? root : document);
+  }
+
+  function renderSecretPlain(body, plain) {
+    if (!body) return;
+    if (settings.chatFxEnabled && chatFxApi) {
+      body.innerHTML = chatFxApi.renderChatFxHtml(plain);
+      chatFxApi.bindChatFx(document);
+    } else {
+      body.textContent = plain;
+    }
+  }
+
+  async function scanSecrets(root) {
+    if (!secretApi) return;
+    await secretApi.applySecretMessages(root && root.querySelectorAll ? root : document, settings.secretPassphrase, {
+      renderPlain: renderSecretPlain,
+    });
+  }
+
+  function composerNode() {
+    const selectors = [
+      "textarea.textarea",
+      "textarea[placeholder]",
+      "[contenteditable='true']",
+      ".public-DraftEditor-content",
+    ];
+    for (const selector of selectors) {
+      const node = document.querySelector(selector);
+      if (node) return node;
+    }
+    return null;
+  }
+
+  function composerText(node) {
+    if (!node) return "";
+    return node.isContentEditable ? node.textContent || "" : node.value || "";
+  }
+
+  function setComposerText(node, text) {
+    if (!node) return;
+    node.focus();
+    if (node.isContentEditable) {
+      node.textContent = text;
+      node.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    } else {
+      node.value = text;
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+
+  async function encryptComposerInPlace() {
+    const node = composerNode();
+    const text = composerText(node).trim();
+    if (!node || !text) {
+      post({ type: "secret-sheet", text: "" });
+      return;
+    }
+    if (!secretApi) return;
+    const block = await secretApi.encryptSecret(text, settings.secretPassphrase);
+    setComposerText(node, block);
+    post({ type: "secret-encrypted" });
+  }
+
+  function placeSecretButtons() {
+    const node = composerNode();
+    if (!node || document.querySelector(".s1p-secret-btn")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "s1p-secret-btn";
+    button.textContent = "Secret Message";
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      encryptComposerInPlace();
+    });
+    const host = node.closest("form, .reply, .textarea-wrapper, .edit-textarea-wrapper") || node.parentElement;
+    host?.appendChild(button);
+  }
+
+  function hookVotes() {
+    if (document.__s1pVotesBound) return;
+    document.__s1pVotesBound = true;
+    document.addEventListener(
+      "click",
+      (event) => {
+        const vote = voiceApi?.voteDirectionFromEvent(event);
+        if (vote && superApi?.handleDisqusUpvote(event, vote)) return;
+        if (!settings.voiceEnabled || !voiceApi || !vote) return;
+        const root = voiceApi.findCommentRoot(vote.target);
+        const name = voiceApi.authorNameFromComment(root) || authorName(root || document);
+        const rule = voiceApi.matchVoiceRule(name, settings.voiceRules || []);
+        const action = voiceApi.pickVoiceAction(rule, vote.direction);
+        if (action) voiceApi.playVoiceAction(action);
+      },
+      true
+    );
+  }
+
+  async function loadEnhancers() {
+    try {
+      chatFxApi = await import("/js/chat-fx.js");
+      voiceApi = await import("/js/voice-match.js");
+      secretApi = await import("/js/secret-message.js");
+      superApi = await import("/js/super-upvote.js");
+      const style = document.getElementById("s1p-inject-style");
+      if (style && chatFxApi.chatFxCss) style.textContent += chatFxApi.chatFxCss();
+      if (style && secretApi.secretMessageCss) style.textContent += secretApi.secretMessageCss();
+      if (style && superApi.superUpvoteCss) style.textContent += superApi.superUpvoteCss();
+      chatFxApi.bindChatFx(document);
+      secretApi.bindSecretMessages(document);
+      superApi.bindLongPressReset(document);
+      document.addEventListener("s1p-secret-toggle", (event) => {
+        const box = event.target.closest?.(".s1p-secret");
+        if (!box || box.dataset.s1pRaw === "1") return;
+        renderSecretPlain(box.querySelector(".s1p-secret-body"), box.dataset.s1pPlain || "");
+      });
+      hookVotes();
+      scanChatFx(document);
+      await scanSecrets(document);
+      placeSecretButtons();
+    } catch {
+      /* enhancer modules unavailable */
+    }
+  }
+
+  function parseBusMessage(data) {
+    if (data && typeof data === "object") return data;
+    if (typeof data !== "string") return null;
+    try {
+      return JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+
+  function isDisqusBusMessage(data) {
+    const parsed = parseBusMessage(data);
+    if (!parsed || typeof parsed !== "object") return false;
+    if (parsed.source && String(parsed.source).startsWith("sh1tp0st3r")) return false;
+    return parsed.scope === "host" || parsed.scope === "client";
+  }
+
+  function forgedDisqusOrigin() {
+    const logical = currentLogicalUrl();
+    if (/disqus\.com|disquscdn\.com|disq\.us/i.test(logical)) return "https://lastmovieoutpost.com";
+    return "https://disqus.com";
+  }
+
+  function installDisqusFrameBoot() {
+    const logical = currentLogicalUrl();
+    if (!/disqus\.com\/embed\//i.test(logical)) return;
+    try {
+      if (typeof document.browsingTopics !== "function") {
+        document.browsingTopics = () => Promise.resolve([]);
+      } else {
+        const originalTopics = document.browsingTopics.bind(document);
+        document.browsingTopics = (...args) => {
+          try {
+            return originalTopics(...args);
+          } catch {
+            return Promise.resolve([]);
+          }
+        };
+      }
+    } catch {
+      /* Topics API stays optional */
+    }
+  }
+
+  function installMessageProxy() {
+    const original = Window.prototype.postMessage;
+    Window.prototype.postMessage = function (message, targetOrigin, transfer) {
+      let origin = targetOrigin;
+      if (typeof origin === "string" && origin !== "*" && origin !== location.origin) origin = "*";
+      if (transfer !== undefined) return original.call(this, message, origin, transfer);
+      return original.call(this, message, origin);
+    };
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.__s1pForged || event.origin !== location.origin) return;
+        if (!isDisqusBusMessage(event.data)) return;
+        event.stopImmediatePropagation();
+        const forged = new MessageEvent("message", {
+          data: event.data,
+          origin: forgedDisqusOrigin(),
+          source: event.source,
+        });
+        forged.__s1pForged = true;
+        window.dispatchEvent(forged);
+      },
+      true
+    );
+  }
+
+  installAssetProxy();
+  installDisqusFrameBoot();
+  installMessageProxy();
+  stripFrameLocks();
+
+  function boot() {
+    stripFrameLocks();
+    injectStyles();
+    guardPopups();
+    rewriteDisqusFrames(document);
+    scanEmbeds(document);
+    scanAds(document);
+    neutralizeHijacks();
+    applyPeopleRules();
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    loadEnhancers();
+    placeSecretButtons();
+    post({
+      type: "ready",
+      url: currentLogicalUrl(),
+      title: document.title || "",
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();

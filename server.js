@@ -1,0 +1,165 @@
+import express from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { classifyNavigation, parseHttpUrl } from "./lib/allowlist.js";
+import { getSessionId } from "./lib/cookies.js";
+import { inspectDriveFile, streamDriveMedia } from "./lib/drive.js";
+import { resolveEmbed } from "./lib/embeds.js";
+import { proxyRequest } from "./lib/proxy.js";
+import {
+  fetchDisqusLatest,
+  fetchLmoPosts,
+  fetchReaderArticle,
+  renderReaderDocument,
+} from "./lib/reader.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer-when-downgrade");
+  next();
+});
+
+app.use(
+  express.raw({
+    type: "*/*",
+    limit: "4mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
+
+function injectSrc() {
+  return "/inject/sh1tp0st3r-inject.js";
+}
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, app: "Sh1tP0$t3r", lock: ["lastmovieoutpost.com", "disqus.com"] });
+});
+
+app.get("/api/classify", (req, res) => {
+  res.json(classifyNavigation(String(req.query.url || "")));
+});
+
+app.get("/api/drive-meta", async (req, res) => {
+  try {
+    const info = await inspectDriveFile(String(req.query.id || ""), String(req.query.url || ""));
+    res.status(info.ok ? 200 : 403).json(info);
+  } catch (error) {
+    res.status(error.status || 502).json({ ok: false, error: error.message || "Drive inspect failed" });
+  }
+});
+
+app.get("/api/drive-media", async (req, res) => {
+  try {
+    await streamDriveMedia(req, res, String(req.query.id || ""));
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(error.status || 502).json({ ok: false, error: error.message || "Drive stream failed" });
+    }
+  }
+});
+
+app.head("/api/drive-media", async (req, res) => {
+  try {
+    await streamDriveMedia(req, res, String(req.query.id || ""));
+  } catch (error) {
+    if (!res.headersSent) res.status(error.status || 502).end();
+  }
+});
+
+app.get("/api/embed", async (req, res) => {
+  try {
+    const result = await resolveEmbed(String(req.query.url || ""));
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (error) {
+    res.status(502).json({ ok: false, error: error.message || "Embed resolve failed" });
+  }
+});
+
+app.get("/api/lmo/posts", async (_req, res) => {
+  try {
+    res.json({ ok: true, posts: await fetchLmoPosts(24) });
+  } catch (error) {
+    res.status(502).json({ ok: false, error: error.message });
+  }
+});
+
+app.get("/api/disqus/latest", async (_req, res) => {
+  try {
+    res.json({ ok: true, items: await fetchDisqusLatest() });
+  } catch (error) {
+    res.status(502).json({ ok: false, error: error.message });
+  }
+});
+
+app.get("/api/reader", async (req, res) => {
+  try {
+    const article = await fetchReaderArticle(String(req.query.url || "https://lastmovieoutpost.com/"));
+    if (req.query.format === "json") {
+      res.json({ ok: true, article });
+      return;
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.send(renderReaderDocument(article, injectSrc()));
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message });
+  }
+});
+
+async function handleProxy(req, res) {
+  const sessionId = getSessionId(req, res);
+  try {
+    if (!req.query.url) {
+      res.status(400).send("Missing url");
+      return;
+    }
+    const parsed = parseHttpUrl(String(req.query.url));
+    if (!parsed) {
+      res.status(400).send("Invalid url");
+      return;
+    }
+    await proxyRequest(req, res, sessionId, injectSrc());
+  } catch (error) {
+    const status = error.status || 502;
+    if (req.headers.accept && req.headers.accept.includes("application/json")) {
+      res.status(status).json({ ok: false, error: error.message, url: error.blockedUrl || req.query.url });
+      return;
+    }
+    res.setHeader("X-Sh1tp0st3r-Blocked", "1");
+    res.status(status).type("html").send(blockedDocument(error.blockedUrl || req.query.url, error.message));
+  }
+}
+
+app.all("/proxy", handleProxy);
+
+app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"] }));
+
+app.get("*", (_req, res) => {
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+function blockedDocument(url, message) {
+  return `<!DOCTYPE html><html><body style="background:#07080c;color:#eef2e8;font-family:sans-serif;padding:24px">
+    <h1>Domain Locked</h1>
+    <p>${escapeHtml(message || "This URL is outside lastmovieoutpost.com and disqus.com.")}</p>
+    <p>${escapeHtml(url || "")}</p>
+  </body></html>`;
+}
+
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Sh1tP0$t3r listening on http://127.0.0.1:${PORT}`);
+});

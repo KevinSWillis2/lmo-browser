@@ -1,0 +1,1257 @@
+import {
+  connectGoogleDrive,
+  extractDriveFileId,
+  extractDriveFolderId,
+  folderOpenUrl,
+  formatBytes,
+  formatDriveShareUrl,
+  IMAGE_MAX_BYTES,
+  imageExceedsLimit,
+  isAllowedMediaFile,
+  loadDriveToken,
+  makeDriveFilePublic,
+  mediaKindFromName,
+  uploadDriveFile,
+} from "./drive.js";
+import { loadState, saveState, uid } from "./storage.js";
+import { bindChatFx, renderChatFxHtml, wrapChatFx } from "./chat-fx.js";
+import {
+  bindSecretMessages,
+  decryptSecret,
+  encryptSecret,
+  renderSecretHtml,
+} from "./secret-message.js";
+import { bindMasher, superUpvoteCss } from "./super-upvote.js";
+import {
+  matchVoiceRule,
+  mergedVoiceRules,
+  pickVoiceAction,
+  playVoiceAction,
+} from "./voice-match.js";
+
+const LMO_HOME = "https://lastmovieoutpost.com/";
+const DISQUS_FORUM = "https://disqus.com/home/forum/lastmovieoutpost/";
+
+const els = {
+  back: document.getElementById("btn-back"),
+  forward: document.getElementById("btn-forward"),
+  reload: document.getElementById("btn-reload"),
+  pin: document.getElementById("btn-pin"),
+  upload: document.getElementById("btn-upload"),
+  mode: document.getElementById("btn-mode"),
+  form: document.getElementById("url-form"),
+  input: document.getElementById("url-input"),
+  status: document.getElementById("statusline"),
+  browser: document.getElementById("browser"),
+  disqus: document.getElementById("panel-disqus"),
+  pinned: document.getElementById("panel-pinned"),
+  tools: document.getElementById("panel-tools"),
+  tabs: document.getElementById("tabs"),
+  sheet: document.getElementById("sheet"),
+  newest: document.getElementById("btn-newest"),
+  memes: document.getElementById("btn-memes"),
+  media: document.getElementById("btn-media"),
+  secret: document.getElementById("btn-secret"),
+  secretFab: document.getElementById("btn-secret-fab"),
+  fabrow: document.getElementById("fabrow"),
+};
+
+const state = loadState();
+const nav = {
+  stack: [],
+  index: -1,
+  current: LMO_HOME,
+  title: "Last Movie Outpost",
+  tab: "lmo",
+  mode: state.readerPreferred ? "reader" : "live",
+};
+
+let refreshTimer = null;
+let refreshLeft = 0;
+let countdownTimer = null;
+
+function persist() {
+  saveState(state);
+  document.body.classList.toggle("compact", !!state.compact);
+}
+
+function setStatus(text) {
+  els.status.textContent = text;
+}
+
+function proxySrc(url) {
+  if (nav.mode === "reader" && isLmoUrl(url) && !isHome(url)) {
+    return `/api/reader?url=${encodeURIComponent(url)}`;
+  }
+  return `/proxy?url=${encodeURIComponent(url)}`;
+}
+
+function isLmoUrl(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "lastmovieoutpost.com" || host.endsWith(".lastmovieoutpost.com");
+  } catch {
+    return false;
+  }
+}
+
+function isHome(url) {
+  try {
+    const parsed = new URL(url);
+    return isLmoUrl(url) && (parsed.pathname === "/" || parsed.pathname === "");
+  } catch {
+    return false;
+  }
+}
+
+function updateChrome() {
+  els.input.value = nav.current;
+  els.back.disabled = nav.index <= 0;
+  els.forward.disabled = nav.index >= nav.stack.length - 1;
+  const refresh = state.refreshSec ? ` · live ${refreshLeft}s` : "";
+  const mode = nav.mode === "reader" ? "Reader" : "Live";
+  setStatus(`${mode} · ${nav.title || nav.current}${refresh}`);
+}
+
+function pushHistory(url) {
+  if (nav.stack[nav.index] === url) return;
+  nav.stack = nav.stack.slice(0, nav.index + 1);
+  nav.stack.push(url);
+  nav.index = nav.stack.length - 1;
+}
+
+function showBrowser() {
+  els.browser.classList.remove("hidden");
+  els.disqus.classList.remove("active");
+  els.pinned.classList.remove("active");
+  els.tools.classList.remove("active");
+  els.fabrow.classList.remove("hidden");
+}
+
+function showPanel(name) {
+  els.browser.classList.add("hidden");
+  els.disqus.classList.toggle("active", name === "disqus");
+  els.pinned.classList.toggle("active", name === "pinned");
+  els.tools.classList.toggle("active", name === "tools");
+  els.fabrow.classList.add("hidden");
+}
+
+async function classify(url) {
+  const response = await fetch(`/api/classify?url=${encodeURIComponent(url)}`);
+  return response.json();
+}
+
+async function navigate(url, { push = true, tab } = {}) {
+  const result = await classify(url);
+  if (result.kind === "browse") {
+    if (push) pushHistory(result.url);
+    nav.current = result.url;
+    nav.title = result.url;
+    if (tab) setTab(tab, { keepBrowse: true });
+    else if (nav.tab === "disqus" || nav.tab === "pinned" || nav.tab === "tools") {
+      setTab(isLmoUrl(result.url) ? "lmo" : "disqus", { keepBrowse: true });
+    }
+    showBrowser();
+    const src = proxySrc(result.url);
+    if (nav.mode === "live" && isLmoUrl(result.url)) {
+      try {
+        const probe = await fetch(src, { method: "GET" });
+        if (probe.headers.get("X-Sh1tp0st3r-Challenge") === "1") {
+          nav.mode = "reader";
+          setStatus("Live LMO hit a challenge — switched to reader + Disqus");
+        }
+      } catch {
+        nav.mode = "reader";
+      }
+    }
+    els.browser.src = proxySrc(result.url);
+    updateChrome();
+    sendSettings();
+    return;
+  }
+  if (result.kind === "media") {
+    openMediaSheet(result.url, result.media);
+    updateChrome();
+    return;
+  }
+  openLockSheet(result.url || url);
+  updateChrome();
+}
+
+function sendSettings() {
+  const payload = {
+    source: "sh1tp0st3r-shell",
+    type: "settings",
+    settings: {
+      compact: state.compact,
+      highlights: state.highlights,
+      mutes: state.mutes,
+      autoEmbed: true,
+      chatFxEnabled: state.chatFxEnabled !== false,
+      voiceEnabled: state.voiceEnabled !== false,
+      voiceRules: state.voiceRules || [],
+      secretPassphrase: state.secretPassphrase || "",
+    },
+  };
+  try {
+    els.browser.contentWindow?.postMessage(payload, "*");
+  } catch {
+    /* iframe not ready */
+  }
+}
+
+function setTab(tab, { keepBrowse = false } = {}) {
+  nav.tab = tab;
+  [...els.tabs.querySelectorAll("button")].forEach((button) => {
+    button.classList.toggle("active", button.dataset.tab === tab);
+  });
+  if (tab === "lmo") {
+    showBrowser();
+    if (!keepBrowse && !isLmoUrl(nav.current)) navigate(LMO_HOME);
+    else if (!keepBrowse && !els.browser.src) navigate(nav.current || LMO_HOME, { push: false });
+  } else if (tab === "disqus") {
+    if (keepBrowse) showBrowser();
+    else {
+      showPanel("disqus");
+      renderDisqus();
+    }
+  } else if (tab === "pinned") {
+    showPanel("pinned");
+    renderPinned();
+  } else if (tab === "tools") {
+    showPanel("tools");
+    renderTools();
+  }
+}
+
+function openSheet(html) {
+  els.sheet.innerHTML = `<div class="card">${html}</div>`;
+  els.sheet.classList.add("open");
+  els.sheet.onclick = (event) => {
+    if (event.target === els.sheet) closeSheet();
+  };
+}
+
+function closeSheet() {
+  els.sheet.classList.remove("open");
+  els.sheet.innerHTML = "";
+}
+
+function openLockSheet(url) {
+  openSheet(`
+    <h2>Domain Locked</h2>
+    <p class="muted">Sh1tP0$t3r only browses lastmovieoutpost.com and disqus.com.</p>
+    <p>${escapeHtml(url)}</p>
+    <div class="actions">
+      <button type="button" id="sheet-close">Stay here</button>
+      <button type="button" class="primary" id="sheet-external">Open Externally</button>
+    </div>
+  `);
+  document.getElementById("sheet-close").onclick = closeSheet;
+  document.getElementById("sheet-external").onclick = () => {
+    window.open(url, "_blank", "noopener,noreferrer");
+    closeSheet();
+  };
+}
+
+async function openMediaSheet(url, mediaHint) {
+  openSheet(`<h2>Media</h2><p class="muted">Loading embed…</p>`);
+  let info = mediaHint && mediaHint.embedUrl ? { ok: true, ...mediaHint, sourceUrl: url } : null;
+  try {
+    const response = await fetch(`/api/embed?url=${encodeURIComponent(url)}`);
+    info = await response.json();
+  } catch {
+    info = { ok: false, sourceUrl: url };
+  }
+  const preview = renderEmbedPreview(info, url);
+  const driveTitle = String(info?.provider || "").startsWith("drive")
+    ? `${driveBadgeHtml()} ${escapeHtml(info?.title || info?.filename || "Google Drive")}`
+    : escapeHtml(info?.title || info?.provider || "Media");
+  openSheet(`
+    <h2>${driveTitle}</h2>
+    <div class="embed-preview">${preview}</div>
+    <p class="muted">${escapeHtml(url)}</p>
+    <div class="actions">
+      <button type="button" id="sheet-close">Close</button>
+      <button type="button" class="primary" id="sheet-external">Open Externally</button>
+    </div>
+  `);
+  document.getElementById("sheet-close").onclick = closeSheet;
+  document.getElementById("sheet-external").onclick = () => {
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+}
+
+function renderEmbedPreview(info, url) {
+  if (!info || !info.ok) {
+    return `<p class="muted">Could not expand this link.</p>`;
+  }
+  if (info.provider === "drive-audio" || info.provider === "audio") {
+    return `<div class="drive-player">${driveBadgeHtml()}<strong>${escapeHtml(info.filename || info.title || "Audio")}</strong>
+      <audio controls playsinline preload="metadata" src="${escapeAttr(info.streamUrl || info.embedUrl)}"></audio>
+      <p class="muted">${escapeHtml(info.shareUrl || url)}</p></div>`;
+  }
+  if (info.provider === "drive-video") {
+    return `<div class="drive-player">${driveBadgeHtml()}<strong>${escapeHtml(info.filename || info.title || "Video")}</strong>
+      <video controls playsinline preload="metadata" src="${escapeAttr(info.streamUrl || info.embedUrl)}"></video>
+      <p class="muted">If the native player fails, Drive preview is used as fallback.</p></div>`;
+  }
+  if (info.provider === "drive-gif" || info.provider === "drive-image") {
+    return `<div class="drive-player">${driveBadgeHtml()}<strong>${escapeHtml(info.filename || info.title || "Image")}</strong>
+      <img alt="${escapeAttr(info.filename || "Drive image")}" src="${escapeAttr(info.streamUrl || info.embedUrl)}">
+      <p class="muted">${escapeHtml(info.shareUrl || url)}</p></div>`;
+  }
+  if (info.direct && (info.provider === "image" || info.provider === "gif")) {
+    return `<img alt="" src="${escapeAttr(info.embedUrl)}">`;
+  }
+  if (info.direct && info.provider === "video") {
+    return `<video controls playsinline src="${escapeAttr(info.embedUrl)}"></video>`;
+  }
+  if (info.direct && info.provider === "audio") {
+    return `<audio controls playsinline src="${escapeAttr(info.embedUrl)}"></audio>`;
+  }
+  if (info.embedUrl) {
+    return `<iframe src="${escapeAttr(info.embedUrl)}" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture; fullscreen"></iframe>
+      <p class="muted">If the player stays blank, the host blocked embedding. Use Open Externally.</p>`;
+  }
+  return `<p class="muted">No inline player available for ${escapeHtml(url)}.</p>`;
+}
+
+function pinCurrent() {
+  const existing = state.pinned.find((item) => item.url === nav.current);
+  if (existing) {
+    setStatus("Already pinned");
+    return;
+  }
+  state.pinned.unshift({
+    id: uid(),
+    url: nav.current,
+    title: nav.title || nav.current,
+    savedAt: Date.now(),
+  });
+  persist();
+  setStatus("Pinned thread");
+}
+
+async function renderDisqus() {
+  els.disqus.innerHTML = `<div class="card"><h2>Disqus</h2><p class="muted">Loading latest LMO comments…</p></div>`;
+  try {
+    const response = await fetch("/api/disqus/latest");
+    const data = await response.json();
+    const items = data.items || [];
+    els.disqus.innerHTML = `
+      <div class="card">
+        <h2>Disqus channels / threads</h2>
+        <p class="muted">Latest comments from the Last Movie Outpost forum. Open a thread or browse Disqus live.</p>
+        <div class="actions">
+          <button type="button" class="primary" id="open-forum">Open live forum</button>
+        </div>
+      </div>
+      <div class="list">
+        ${items
+          .map(
+            (item) => `
+          <button type="button" data-url="${escapeAttr(stripHash(item.link))}">
+            <strong>${escapeHtml(item.creator || "Anon")}</strong>
+            <div>${escapeHtml(item.title || "Thread")}</div>
+            <div class="muted">${escapeHtml(item.description || "")}</div>
+          </button>`
+          )
+          .join("")}
+      </div>
+    `;
+    document.getElementById("open-forum").onclick = () => navigate(DISQUS_FORUM, { tab: "disqus" });
+    els.disqus.querySelectorAll("[data-url]").forEach((button) => {
+      button.onclick = () => navigate(button.dataset.url, { tab: "lmo" });
+    });
+  } catch (error) {
+    els.disqus.innerHTML = `<div class="card"><h2>Disqus</h2><p class="muted">${escapeHtml(error.message)}</p></div>`;
+  }
+}
+
+function renderPinned() {
+  if (!state.pinned.length) {
+    els.pinned.innerHTML = `<div class="card"><h2>Pinned</h2><p class="muted">Pin private shitposting threads from the top bar. They stay in localStorage on this device.</p></div>`;
+    return;
+  }
+  els.pinned.innerHTML = `
+    <div class="card"><h2>Pinned threads</h2><p class="muted">Saved locally for fast re-entry.</p></div>
+    <div class="list">
+      ${state.pinned
+        .map(
+          (item) => `
+        <div class="card">
+          <strong>${escapeHtml(item.title)}</strong>
+          <div class="muted">${escapeHtml(item.url)}</div>
+          <div class="actions">
+            <button type="button" class="primary" data-open="${escapeAttr(item.url)}">Open</button>
+            <button type="button" class="danger" data-remove="${escapeAttr(item.id)}">Remove</button>
+          </div>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+  els.pinned.querySelectorAll("[data-open]").forEach((button) => {
+    button.onclick = () => navigate(button.dataset.open);
+  });
+  els.pinned.querySelectorAll("[data-remove]").forEach((button) => {
+    button.onclick = () => {
+      state.pinned = state.pinned.filter((item) => item.id !== button.dataset.remove);
+      persist();
+      renderPinned();
+    };
+  });
+}
+
+function renderTools() {
+  const highlightRows = Object.entries(state.highlights)
+    .map(
+      ([name, color]) =>
+        `<span class="chip" style="background:${escapeAttr(color)};color:#08100a">${escapeHtml(name)} <button type="button" data-unhighlight="${escapeAttr(name)}">×</button></span>`
+    )
+    .join("");
+  const muteRows = state.mutes
+    .map((name) => `<span class="chip">${escapeHtml(name)} <button type="button" data-unmute="${escapeAttr(name)}">×</button></span>`)
+    .join("");
+  const snippetRows = state.snippets
+    .map(
+      (snippet) => `
+      <div class="row">
+        <button type="button" data-copy="${escapeAttr(snippet.id)}">${escapeHtml(snippet.label)}</button>
+        <button type="button" class="danger" data-delsnip="${escapeAttr(snippet.id)}">×</button>
+      </div>`
+    )
+    .join("");
+
+  els.tools.innerHTML = `
+    <div class="toolblock">
+      <h2>Embed tester</h2>
+      <p class="muted">Paste a BitChute, Rumble, Facebook, Instagram, YouTube, Google Drive audio/video/GIF/image, or direct media URL.</p>
+      <div class="row">
+        <input id="embed-input" type="url" placeholder="https://rumble.com/v...">
+        <button type="button" class="primary" id="embed-run">Preview</button>
+      </div>
+      <div class="embed-preview" id="embed-preview"></div>
+      <button type="button" id="embed-clear" class="hidden">Close preview</button>
+    </div>
+    <div class="toolblock">
+      <h2><span class="drive-badge">Drive</span> Google Drive media</h2>
+      <p class="note">You host the files in your own Drive. Keep clips small enough for your quota, and set the folder/files to Anyone with the link can view. GIF/image uploads are capped at 25 MB. Sh1tP0$t3r stores no user media.</p>
+      <label class="muted">Drive folder URL or ID</label>
+      <input id="drive-folder" value="${escapeAttr(state.drive.folderInput || state.drive.folderId || "")}" placeholder="https://drive.google.com/drive/folders/...">
+      <label class="muted">Optional Google OAuth Client ID</label>
+      <input id="drive-client" value="${escapeAttr(state.drive.clientId || "")}" placeholder="xxxxx.apps.googleusercontent.com">
+      <div class="actions">
+        <button type="button" id="drive-save">Save Drive prefs</button>
+        <button type="button" class="primary" id="drive-connect">Connect Google Drive</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="drive-open-folder">Open Drive folder</button>
+        <button type="button" id="drive-upload-open"><span class="drive-badge">Drive</span> Upload media</button>
+      </div>
+      <p class="muted" id="drive-status">${loadDriveToken() ? "Drive connected for this browser session." : "OAuth is optional. You can still paste a public share link."}</p>
+    </div>
+    <div class="toolblock">
+      <h2>Secret Message</h2>
+      <p class="muted">Encrypt a post with the group key before it hits Disqus. Sh1tP0$t3r auto-decrypts [[SH1T:v1:...]] blocks into dark-purple code text. Leave the passphrase blank to use the built-in group key.</p>
+      <label class="muted">Optional custom group passphrase</label>
+      <input id="secret-pass" type="password" value="${escapeAttr(state.secretPassphrase || "")}" placeholder="Built-in Sh1tP0$t3r group key">
+      <div class="actions">
+        <button type="button" id="secret-pass-save">Save passphrase</button>
+        <button type="button" class="primary" id="secret-open">Open Secret Message</button>
+      </div>
+      <textarea id="secret-input" rows="3" placeholder="Type a secret note...">{boom}Meet me after the credits{/}</textarea>
+      <div class="actions">
+        <button type="button" class="primary" id="secret-encrypt">Encrypt</button>
+        <button type="button" id="secret-decrypt">Decrypt</button>
+      </div>
+      <div class="secret-preview" id="secret-preview"></div>
+    </div>
+    <div class="toolblock">
+      <h2>Chat FX composer</h2>
+      <p class="muted">Wrap Disqus text in tags like {boom}wow{/}. Tap the preview to replay the animation, then copy and paste into a comment.</p>
+      <textarea id="fx-input" rows="3" placeholder="Type a shitpost...">{boom}Absolute cinema{/}</textarea>
+      <div class="fx-buttons" id="fx-buttons">
+        ${["boom", "throb", "melt", "flip", "shake", "rainbow", "confetti", "spoiler"]
+          .map((tag) => `<button type="button" data-fx="${tag}">{${tag}}</button>`)
+          .join("")}
+      </div>
+      <div class="fx-preview" id="fx-preview"></div>
+      <div class="actions">
+        <button type="button" class="primary" id="fx-copy">Copy tagged text</button>
+        <button type="button" id="fx-insert">Insert into Disqus</button>
+      </div>
+    </div>
+    <div class="toolblock">
+      <h2>Soundboard and name-match tester</h2>
+      <p class="muted">Play every bundled upvote/downvote clip, or type a Disqus name variant to see which LMO regular it matches.</p>
+      <label class="row"><input id="voice-toggle" type="checkbox" ${state.voiceEnabled !== false ? "checked" : ""}> Play vote reaction sounds</label>
+      <div class="row">
+        <input id="voice-name" placeholder="Meteor Bob Junior or Sir Yancelot">
+        <button type="button" class="primary" id="voice-match">Match</button>
+      </div>
+      <p class="muted" id="voice-match-result">No name tested yet.</p>
+      <div class="sound-grid" id="sound-grid"></div>
+      <h2>Super Upvote Masher</h2>
+      <p class="muted">Mash this arcade upvote. The first Disqus tap still votes for real; later taps keep the upvote and fire combo FX.</p>
+      <button type="button" class="s1p-super-masher" id="super-masher">▲ SUPER UPVOTE</button>
+      <p class="muted" id="super-masher-label">Combo 0 · tap to start the arcade.</p>
+      <h2>Voice rules</h2>
+      <div id="voice-rules"></div>
+      <label class="muted">Add a person</label>
+      <input id="voice-rule-label" placeholder="Display label">
+      <input id="voice-rule-aliases" placeholder="Aliases, comma separated">
+      <input id="voice-rule-up" placeholder="Upvote speech line">
+      <input id="voice-rule-down" placeholder="Optional downvote speech line">
+      <div class="actions">
+        <button type="button" class="primary" id="voice-rule-add">Add rule</button>
+      </div>
+    </div>
+    <div class="toolblock">
+      <h2>Live thread mode</h2>
+      <p class="muted">Auto-refresh the current page. Countdown: <span class="countdown" id="refresh-count">${state.refreshSec ? refreshLeft : "off"}</span></p>
+      <select id="refresh-select">
+        <option value="0">Off</option>
+        <option value="15">Every 15s</option>
+        <option value="30">Every 30s</option>
+        <option value="60">Every 60s</option>
+      </select>
+    </div>
+    <div class="toolblock">
+      <h2>Reading modes</h2>
+      <label class="row"><input id="compact-toggle" type="checkbox" ${state.compact ? "checked" : ""}> Compact dark / shitpost mode</label>
+      <label class="row"><input id="reader-toggle" type="checkbox" ${state.readerPreferred ? "checked" : ""}> Prefer LMO article + Disqus viewer</label>
+      <div class="actions">
+        <button type="button" id="jump-tools">Jump to newest</button>
+        <button type="button" id="reader-now">Open reader view</button>
+      </div>
+    </div>
+    <div class="toolblock">
+      <h2>User highlights</h2>
+      <div class="row">
+        <input id="highlight-name" placeholder="Disqus username">
+        <input id="highlight-color" type="color" value="#b6ff3b">
+        <button type="button" id="highlight-add">Add</button>
+      </div>
+      <div>${highlightRows || '<p class="muted">No highlights yet.</p>'}</div>
+    </div>
+    <div class="toolblock">
+      <h2>Muted users</h2>
+      <div class="row">
+        <input id="mute-name" placeholder="Username to collapse">
+        <button type="button" id="mute-add">Mute</button>
+      </div>
+      <div>${muteRows || '<p class="muted">No mutes yet.</p>'}</div>
+    </div>
+    <div class="toolblock">
+      <h2>Meme / reaction drawer</h2>
+      <div class="row">
+        <input id="snip-label" placeholder="Label">
+        <input id="snip-value" placeholder="GIF URL or text snippet">
+        <button type="button" id="snip-add">Save</button>
+      </div>
+      ${snippetRows}
+    </div>
+  `;
+
+  document.getElementById("refresh-select").value = String(state.refreshSec || 0);
+  wireChatFxTools();
+  wireVoiceTools();
+  wireSecretTools();
+  document.getElementById("embed-run").onclick = runEmbedTester;
+  document.getElementById("embed-clear").onclick = () => {
+    document.getElementById("embed-preview").innerHTML = "";
+    document.getElementById("embed-clear").classList.add("hidden");
+  };
+  document.getElementById("drive-save").onclick = saveDrivePrefs;
+  document.getElementById("drive-connect").onclick = connectDriveFromTools;
+  document.getElementById("drive-open-folder").onclick = openDriveFolder;
+  document.getElementById("drive-upload-open").onclick = openUploadSheet;
+  document.getElementById("refresh-select").onchange = (event) => {
+    state.refreshSec = Number(event.target.value);
+    persist();
+    setupRefresh();
+  };
+  document.getElementById("compact-toggle").onchange = (event) => {
+    state.compact = event.target.checked;
+    persist();
+    sendSettings();
+  };
+  document.getElementById("reader-toggle").onchange = (event) => {
+    state.readerPreferred = event.target.checked;
+    nav.mode = state.readerPreferred ? "reader" : "live";
+    persist();
+  };
+  document.getElementById("jump-tools").onclick = jumpNewest;
+  document.getElementById("reader-now").onclick = () => {
+    nav.mode = "reader";
+    navigate(nav.current, { push: false });
+  };
+  document.getElementById("highlight-add").onclick = () => {
+    const name = document.getElementById("highlight-name").value.trim();
+    const color = document.getElementById("highlight-color").value;
+    if (!name) return;
+    state.highlights[name] = color;
+    persist();
+    sendSettings();
+    renderTools();
+  };
+  document.getElementById("mute-add").onclick = () => {
+    const name = document.getElementById("mute-name").value.trim();
+    if (!name || state.mutes.includes(name)) return;
+    state.mutes.push(name);
+    persist();
+    sendSettings();
+    renderTools();
+  };
+  document.getElementById("snip-add").onclick = () => {
+    const label = document.getElementById("snip-label").value.trim();
+    const value = document.getElementById("snip-value").value.trim();
+    if (!label || !value) return;
+    state.snippets.unshift({ id: uid(), label, value });
+    persist();
+    renderTools();
+  };
+  els.tools.querySelectorAll("[data-unhighlight]").forEach((button) => {
+    button.onclick = () => {
+      delete state.highlights[button.dataset.unhighlight];
+      persist();
+      sendSettings();
+      renderTools();
+    };
+  });
+  els.tools.querySelectorAll("[data-unmute]").forEach((button) => {
+    button.onclick = () => {
+      state.mutes = state.mutes.filter((name) => name !== button.dataset.unmute);
+      persist();
+      sendSettings();
+      renderTools();
+    };
+  });
+  els.tools.querySelectorAll("[data-copy]").forEach((button) => {
+    button.onclick = async () => {
+      const snippet = state.snippets.find((item) => item.id === button.dataset.copy);
+      if (!snippet) return;
+      await copyText(snippet.value);
+      setStatus(`Copied: ${snippet.label}`);
+    };
+  });
+  els.tools.querySelectorAll("[data-delsnip]").forEach((button) => {
+    button.onclick = () => {
+      state.snippets = state.snippets.filter((item) => item.id !== button.dataset.delsnip);
+      persist();
+      renderTools();
+    };
+  });
+}
+
+function wireChatFxTools() {
+  const input = document.getElementById("fx-input");
+  const preview = document.getElementById("fx-preview");
+  const refresh = () => {
+    preview.innerHTML = renderChatFxHtml(input.value);
+  };
+  bindChatFx(preview);
+  input.addEventListener("input", refresh);
+  refresh();
+  document.getElementById("fx-buttons").onclick = (event) => {
+    const button = event.target.closest("[data-fx]");
+    if (!button) return;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? input.value.length;
+    const hasSelection = end > start;
+    if (hasSelection) {
+      const tagged = wrapChatFx(input.value.slice(start, end), button.dataset.fx);
+      input.value = input.value.slice(0, start) + tagged + input.value.slice(end);
+    } else {
+      const current = input.value.trim() || "wow";
+      const inner = current.replace(/^\{[a-z]+\}([\s\S]*)\{\/[a-z]*\}$/i, "$1");
+      input.value = wrapChatFx(inner, button.dataset.fx);
+    }
+    refresh();
+  };
+  document.getElementById("fx-copy").onclick = async () => {
+    await copyText(input.value);
+    setStatus("Copied Chat FX text");
+  };
+  document.getElementById("fx-insert").onclick = () => insertShareLink(input.value);
+}
+
+function clipButtons(rule) {
+  const ups = (rule.upvote?.clips || []).map(
+    (clip, index) =>
+      `<button type="button" data-play-clip="${escapeAttr(clip)}" data-play-speech="${escapeAttr(rule.upvote.speech?.[index] || rule.upvote.speech?.[0] || "")}">${escapeHtml(rule.label)} up ${index + 1}</button>`
+  );
+  const downs = (rule.downvote?.clips || []).map(
+    (clip, index) =>
+      `<button type="button" data-play-clip="${escapeAttr(clip)}" data-play-speech="${escapeAttr(rule.downvote.speech?.[index] || "")}">${escapeHtml(rule.label)} down ${index + 1}</button>`
+  );
+  return [...ups, ...downs].join("");
+}
+
+function wireVoiceTools() {
+  const rules = mergedVoiceRules(state.voiceRules);
+  document.getElementById("sound-grid").innerHTML = rules.map(clipButtons).join("");
+  if (!document.getElementById("s1p-super-style")) {
+    const style = document.createElement("style");
+    style.id = "s1p-super-style";
+    style.textContent = superUpvoteCss();
+    document.head.appendChild(style);
+  }
+  bindMasher(document.getElementById("super-masher"), document.getElementById("super-masher-label"));
+  document.getElementById("voice-rules").innerHTML = rules
+    .map(
+      (rule) => `
+      <div class="card">
+        <strong>${escapeHtml(rule.label)}</strong>
+        <div class="muted">${escapeHtml((rule.aliases || []).join(", "))}</div>
+        ${rule.id && state.voiceRules.some((item) => item.id === rule.id) ? `<button type="button" class="danger" data-delrule="${escapeAttr(rule.id)}">Remove</button>` : ""}
+      </div>`
+    )
+    .join("");
+  document.getElementById("sound-grid").onclick = async (event) => {
+    const button = event.target.closest("[data-play-clip]");
+    if (!button) return;
+    await playVoiceAction({
+      clip: button.dataset.playClip,
+      speech: button.dataset.playSpeech,
+      speechVoice: "female",
+    });
+  };
+  document.getElementById("voice-match").onclick = async () => {
+    const name = document.getElementById("voice-name").value.trim();
+    const rule = matchVoiceRule(name, state.voiceRules);
+    const result = document.getElementById("voice-match-result");
+    if (!rule) {
+      result.textContent = `${name || "That name"} did not match a voice rule.`;
+      return;
+    }
+    const action = pickVoiceAction(rule, "up");
+    result.textContent = `${name} → ${rule.label}`;
+    await playVoiceAction(action);
+  };
+  document.getElementById("voice-toggle").onchange = (event) => {
+    state.voiceEnabled = event.target.checked;
+    persist();
+    sendSettings();
+  };
+  document.getElementById("voice-rule-add").onclick = () => {
+    const label = document.getElementById("voice-rule-label").value.trim();
+    const aliases = document.getElementById("voice-rule-aliases").value.split(",").map((item) => item.trim()).filter(Boolean);
+    const up = document.getElementById("voice-rule-up").value.trim();
+    const down = document.getElementById("voice-rule-down").value.trim();
+    if (!label || !aliases.length || !up) return;
+    state.voiceRules.unshift({
+      id: uid(),
+      label,
+      aliases,
+      upvote: { clips: [], speech: [up], speechVoice: "female" },
+      downvote: down ? { clips: [], speech: [down], speechVoice: "female" } : undefined,
+    });
+    persist();
+    sendSettings();
+    renderTools();
+  };
+  document.getElementById("voice-rules").onclick = (event) => {
+    const button = event.target.closest("[data-delrule]");
+    if (!button) return;
+    state.voiceRules = state.voiceRules.filter((rule) => rule.id !== button.dataset.delrule);
+    persist();
+    sendSettings();
+    renderTools();
+  };
+}
+
+async function runEmbedTester() {
+  const url = document.getElementById("embed-input").value.trim();
+  const preview = document.getElementById("embed-preview");
+  preview.innerHTML = `<p class="muted">Resolving…</p>`;
+  try {
+    const response = await fetch(`/api/embed?url=${encodeURIComponent(url)}`);
+    const info = await response.json();
+    preview.innerHTML = renderEmbedPreview(info, url);
+    document.getElementById("embed-clear")?.classList.remove("hidden");
+    document.getElementById("embed-input")?.scrollIntoView({ block: "nearest" });
+  } catch (error) {
+    preview.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function openMemeDrawer() {
+  openSheet(`
+    <h2>Quick meme drawer</h2>
+    <p class="muted">One-tap copy, then paste into a Disqus reply.</p>
+    <div class="list">
+      ${state.snippets
+        .map(
+          (snippet) => `
+        <button type="button" data-copy-sheet="${escapeAttr(snippet.id)}">
+          <strong>${escapeHtml(snippet.label)}</strong>
+          <div class="muted">${escapeHtml(snippet.value)}</div>
+        </button>`
+        )
+        .join("")}
+    </div>
+    <div class="actions"><button type="button" id="sheet-close">Close</button></div>
+  `);
+  document.getElementById("sheet-close").onclick = closeSheet;
+  els.sheet.querySelectorAll("[data-copy-sheet]").forEach((button) => {
+    button.onclick = async () => {
+      const snippet = state.snippets.find((item) => item.id === button.dataset.copySheet);
+      if (!snippet) return;
+      await copyText(snippet.value);
+      setStatus(`Copied: ${snippet.label}`);
+      closeSheet();
+    };
+  });
+}
+
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = value;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+}
+
+function saveDrivePrefs() {
+  const folderInput = document.getElementById("drive-folder")?.value.trim() || state.drive.folderInput;
+  const clientId = document.getElementById("drive-client")?.value.trim() || state.drive.clientId;
+  state.drive.folderInput = folderInput;
+  state.drive.folderId = extractDriveFolderId(folderInput);
+  state.drive.clientId = clientId;
+  persist();
+  setStatus(state.drive.folderId ? `Drive folder ${state.drive.folderId}` : "Drive prefs saved");
+}
+
+async function connectDriveFromTools() {
+  saveDrivePrefs();
+  try {
+    await connectGoogleDrive(state.drive.clientId);
+    setStatus("Google Drive connected");
+    const status = document.getElementById("drive-status");
+    if (status) status.textContent = "Drive connected for this browser session.";
+  } catch (error) {
+    setStatus(error.message);
+  }
+}
+
+function openDriveFolder() {
+  saveDrivePrefs();
+  window.open(folderOpenUrl(state.drive.folderId), "_blank", "noopener,noreferrer");
+}
+
+function secretPassphrase() {
+  return state.secretPassphrase || "";
+}
+
+function openSecretSheet(prefill = "") {
+  openSheet(`
+    <h2>Secret Message</h2>
+    <p class="muted">Type plain English, then encrypt it into a Disqus-safe [[SH1T:v1:...]] block. Inside Sh1tP0$t3r the comment decrypts automatically.</p>
+    <textarea id="secret-sheet-input" rows="4" placeholder="Type the secret post...">${escapeHtml(prefill)}</textarea>
+    <div class="secret-preview" id="secret-sheet-preview"></div>
+    <div class="actions">
+      <button type="button" id="sheet-close">Close</button>
+      <button type="button" id="secret-sheet-copy">Encrypt & Copy</button>
+      <button type="button" class="primary" id="secret-sheet-insert">Encrypt & Insert</button>
+    </div>
+  `);
+  document.getElementById("sheet-close").onclick = closeSheet;
+  document.getElementById("secret-sheet-copy").onclick = async () => {
+    try {
+      const block = await encryptSecret(document.getElementById("secret-sheet-input").value, secretPassphrase());
+      await copyText(block);
+      document.getElementById("secret-sheet-preview").innerHTML = `<p class="muted">${escapeHtml(block)}</p>`;
+      setStatus("Encrypted secret copied");
+    } catch (error) {
+      setStatus(error.message);
+    }
+  };
+  document.getElementById("secret-sheet-insert").onclick = async () => {
+    try {
+      const block = await encryptSecret(document.getElementById("secret-sheet-input").value, secretPassphrase());
+      insertShareLink(block);
+      closeSheet();
+      setStatus("Encrypted secret inserted into Disqus");
+    } catch (error) {
+      setStatus(error.message);
+    }
+  };
+}
+
+function wireSecretTools() {
+  bindChatFx(document);
+  bindSecretMessages(document);
+  document.getElementById("secret-pass-save").onclick = () => {
+    state.secretPassphrase = document.getElementById("secret-pass").value.trim();
+    persist();
+    sendSettings();
+    setStatus(state.secretPassphrase ? "Custom group passphrase saved" : "Using the built-in group key");
+  };
+  document.getElementById("secret-open").onclick = () => openSecretSheet(document.getElementById("secret-input").value);
+  document.getElementById("secret-encrypt").onclick = async () => {
+    const preview = document.getElementById("secret-preview");
+    try {
+      const plain = document.getElementById("secret-input").value;
+      const block = await encryptSecret(plain, secretPassphrase());
+      preview.innerHTML = `<p class="muted">${escapeHtml(block)}</p><div class="s1p-secret">${renderSecretHtml(plain, block)}</div>`;
+      const body = preview.querySelector(".s1p-secret-body");
+      if (body) body.innerHTML = renderChatFxHtml(plain);
+    } catch (error) {
+      preview.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+    }
+  };
+  document.getElementById("secret-decrypt").onclick = async () => {
+    const preview = document.getElementById("secret-preview");
+    try {
+      const raw = document.getElementById("secret-input").value.trim();
+      const plain = await decryptSecret(raw, secretPassphrase());
+      preview.innerHTML = `<div class="s1p-secret">${renderSecretHtml(plain, raw)}</div>`;
+      const body = preview.querySelector(".s1p-secret-body");
+      if (body) body.innerHTML = renderChatFxHtml(plain);
+      document.getElementById("secret-input").value = plain;
+    } catch (error) {
+      preview.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+    }
+  };
+  document.getElementById("secret-preview").addEventListener("s1p-secret-toggle", (event) => {
+    const box = event.target.closest?.(".s1p-secret");
+    if (!box || box.dataset.s1pRaw === "1") return;
+    const body = box.querySelector(".s1p-secret-body");
+    if (body) body.innerHTML = renderChatFxHtml(box.dataset.s1pPlain || "");
+  });
+}
+
+function insertShareLink(shareUrl) {
+  copyText(shareUrl);
+  showBrowser();
+  els.browser.contentWindow?.postMessage(
+    { source: "sh1tp0st3r-shell", type: "insert-composer", text: shareUrl },
+    "*"
+  );
+  setStatus("Drive link copied — paste or insert into Disqus");
+}
+
+let uploadMode = "av";
+
+function driveBadgeHtml() {
+  return `<span class="drive-badge" title="Google Drive upload">Drive</span>`;
+}
+
+function setUploadMode(mode) {
+  uploadMode = mode;
+  const fileInput = document.getElementById("drive-file");
+  const hint = document.getElementById("drive-mode-hint");
+  document.getElementById("drive-mode-av")?.classList.toggle("primary", mode === "av");
+  document.getElementById("drive-mode-image")?.classList.toggle("primary", mode === "image");
+  if (!fileInput) return;
+  fileInput.value = "";
+  if (mode === "image") {
+    fileInput.accept = ".gif,.png,.jpg,.jpeg,.webp,image/gif,image/png,image/jpeg,image/webp";
+    if (hint) hint.textContent = "GIF / Image: .gif .png .jpg .jpeg .webp · 25 MB max";
+  } else {
+    fileInput.accept = ".mp3,.m4a,.mp4,.mov,.webm,audio/mpeg,audio/mp4,video/mp4,video/quicktime,video/webm";
+    if (hint) hint.textContent = "Audio / Video: .mp3 .m4a .mp4 .mov .webm";
+  }
+  const size = document.getElementById("drive-file-size");
+  if (size) size.textContent = "";
+}
+
+function openUploadSheet() {
+  const token = loadDriveToken();
+  uploadMode = "av";
+  openSheet(`
+    <h2><span class="drive-badge">Drive</span> Upload to Disqus</h2>
+    <p class="note">Files go to your Google Drive, not this app. Sharing must be Anyone with the link can view. GIF/image uploads are limited to 25 MB so a thread cannot blow up your Drive.</p>
+    <p class="muted">${token ? "Drive is connected." : "Connect Drive in Tools, or use the paste-link workflow below."}</p>
+    <div class="actions">
+      <button type="button" class="primary" id="drive-mode-av">Audio / Video</button>
+      <button type="button" id="drive-mode-image">GIF / Image</button>
+    </div>
+    <p class="muted" id="drive-mode-hint">Audio / Video: .mp3 .m4a .mp4 .mov .webm</p>
+    <input id="drive-file" type="file" accept=".mp3,.m4a,.mp4,.mov,.webm,audio/mpeg,audio/mp4,video/mp4,video/quicktime,video/webm">
+    <p class="muted" id="drive-file-size"></p>
+    <div class="progress"><span id="drive-progress"></span></div>
+    <div class="actions">
+      <button type="button" class="primary" id="drive-do-upload">Upload to Drive</button>
+      <button type="button" id="drive-open-folder-sheet">Open folder</button>
+    </div>
+    <label class="muted">Or paste a public Drive share link</label>
+    <div class="row">
+      <input id="drive-paste" type="url" placeholder="https://drive.google.com/file/d/...">
+      <button type="button" id="drive-format">Format + copy</button>
+    </div>
+    <p class="muted" id="drive-upload-status"></p>
+    <div class="actions"><button type="button" id="sheet-close">Close</button></div>
+  `);
+  document.getElementById("sheet-close").onclick = closeSheet;
+  document.getElementById("drive-open-folder-sheet").onclick = openDriveFolder;
+  document.getElementById("drive-mode-av").onclick = () => setUploadMode("av");
+  document.getElementById("drive-mode-image").onclick = () => setUploadMode("image");
+  document.getElementById("drive-file").onchange = () => {
+    const file = document.getElementById("drive-file").files?.[0];
+    const size = document.getElementById("drive-file-size");
+    if (!file) {
+      size.textContent = "";
+      return;
+    }
+    size.textContent = `${file.name} · ${formatBytes(file.size)}`;
+    if (uploadMode === "image" && imageExceedsLimit(file)) {
+      size.textContent += ` — over the 25 MB GIF/image limit (${formatBytes(IMAGE_MAX_BYTES)}). Choose a smaller file.`;
+      size.classList.add("warn");
+    } else {
+      size.classList.remove("warn");
+    }
+  };
+  document.getElementById("drive-format").onclick = () => {
+    const pasted = document.getElementById("drive-paste").value.trim();
+    const id = extractDriveFileId(pasted);
+    if (!id) {
+      document.getElementById("drive-upload-status").textContent = "That is not a Google Drive file link.";
+      return;
+    }
+    const kind = /#sh1tp0st3r-audio/i.test(pasted)
+      ? "audio"
+      : /#sh1tp0st3r-video/i.test(pasted)
+        ? "video"
+        : /#sh1tp0st3r-gif/i.test(pasted)
+          ? "gif"
+          : /#sh1tp0st3r-image/i.test(pasted)
+            ? "image"
+            : "";
+    const share = formatDriveShareUrl(id, kind);
+    insertShareLink(share);
+    document.getElementById("drive-upload-status").textContent = share;
+  };
+  document.getElementById("drive-do-upload").onclick = runDriveUpload;
+}
+
+async function runDriveUpload() {
+  const status = document.getElementById("drive-upload-status");
+  const file = document.getElementById("drive-file").files?.[0];
+  if (!isAllowedMediaFile(file, uploadMode)) {
+    status.textContent =
+      uploadMode === "image"
+        ? "Choose a .gif, .png, .jpg, .jpeg, or .webp file."
+        : "Choose an .mp3, .m4a, .mp4, .mov, or .webm file.";
+    return;
+  }
+  if (uploadMode === "image" && imageExceedsLimit(file)) {
+    status.textContent = `${file.name} is ${formatBytes(file.size)}. GIF/image uploads must be 25 MB or smaller.`;
+    return;
+  }
+  let token = loadDriveToken();
+  if (!token) {
+    if (!state.drive.clientId) {
+      status.textContent = "Add a Google OAuth Client ID in Tools, or paste a share link instead.";
+      return;
+    }
+    try {
+      token = await connectGoogleDrive(state.drive.clientId);
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
+  }
+  const bar = document.getElementById("drive-progress");
+  status.textContent = "Uploading…";
+  try {
+    let uploaded;
+    try {
+      uploaded = await uploadDriveFile({
+        file,
+        folderId: state.drive.folderId,
+        accessToken: token.accessToken,
+        onProgress: (ratio) => {
+          bar.style.width = `${Math.round(ratio * 100)}%`;
+        },
+      });
+    } catch (error) {
+      if (state.drive.folderId && (error.status === 403 || error.status === 404)) {
+        status.textContent = "Folder write needs Drive access; uploading to My Drive instead…";
+        uploaded = await uploadDriveFile({
+          file,
+          folderId: "",
+          accessToken: token.accessToken,
+          onProgress: (ratio) => {
+            bar.style.width = `${Math.round(ratio * 100)}%`;
+          },
+        });
+      } else {
+        throw error;
+      }
+    }
+    await makeDriveFilePublic(uploaded.id, token.accessToken);
+    const kind = mediaKindFromName(file.name);
+    const share = formatDriveShareUrl(uploaded.id, kind);
+    insertShareLink(share);
+    status.textContent = share;
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+function jumpNewest() {
+  showBrowser();
+  els.browser.contentWindow?.postMessage({ source: "sh1tp0st3r-shell", type: "jump-newest" }, "*");
+}
+
+function setupRefresh() {
+  clearInterval(refreshTimer);
+  clearInterval(countdownTimer);
+  refreshTimer = null;
+  countdownTimer = null;
+  if (!state.refreshSec) {
+    refreshLeft = 0;
+    updateChrome();
+    return;
+  }
+  refreshLeft = state.refreshSec;
+  countdownTimer = setInterval(() => {
+    refreshLeft -= 1;
+    if (refreshLeft <= 0) refreshLeft = state.refreshSec;
+    updateChrome();
+    const count = document.getElementById("refresh-count");
+    if (count) count.textContent = `${refreshLeft}s`;
+  }, 1000);
+  refreshTimer = setInterval(() => {
+    if (nav.tab === "lmo" || els.browser.src) {
+      els.browser.contentWindow?.location.reload();
+    }
+  }, state.refreshSec * 1000);
+}
+
+function stripHash(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value).replace(/'/g, "&#39;");
+}
+
+els.form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const value = els.input.value.trim();
+  if (value) navigate(value);
+});
+
+els.back.onclick = () => {
+  if (nav.index <= 0) return;
+  nav.index -= 1;
+  navigate(nav.stack[nav.index], { push: false });
+};
+els.forward.onclick = () => {
+  if (nav.index >= nav.stack.length - 1) return;
+  nav.index += 1;
+  navigate(nav.stack[nav.index], { push: false });
+};
+els.reload.onclick = () => {
+  if (nav.tab === "lmo" || !els.browser.classList.contains("hidden")) {
+    els.browser.src = proxySrc(nav.current);
+  } else if (nav.tab === "disqus") renderDisqus();
+};
+els.pin.onclick = pinCurrent;
+els.upload.onclick = openUploadSheet;
+els.media.onclick = openUploadSheet;
+els.mode.onclick = () => {
+  nav.mode = nav.mode === "reader" ? "live" : "reader";
+  state.readerPreferred = nav.mode === "reader";
+  persist();
+  navigate(nav.current, { push: false });
+};
+els.newest.onclick = jumpNewest;
+els.memes.onclick = openMemeDrawer;
+els.secret.onclick = () => openSecretSheet();
+els.secretFab.onclick = () => openSecretSheet();
+
+els.tabs.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-tab]");
+  if (button) setTab(button.dataset.tab);
+});
+
+  els.browser.addEventListener("load", () => {
+  sendSettings();
+  try {
+    const href = els.browser.contentWindow?.location?.href || "";
+    if (href.includes("/proxy?url=")) {
+      const url = new URL(href).searchParams.get("url");
+      const doc = els.browser.contentDocument;
+      const locked = doc?.querySelector("h1")?.textContent === "Domain Locked";
+      if (locked) {
+        const blockedUrl = doc.querySelectorAll("p")[1]?.textContent || url || href;
+        openLockSheet(blockedUrl);
+        els.browser.src = proxySrc(nav.current);
+        updateChrome();
+        return;
+      }
+      if (url) {
+        nav.current = url;
+        updateChrome();
+      }
+    } else if (href && !href.startsWith(location.origin)) {
+      openLockSheet(href);
+      els.browser.src = proxySrc(nav.current);
+      updateChrome();
+    }
+  } catch {
+    openLockSheet("An ad or external page tried to leave lastmovieoutpost.com / disqus.com.");
+    els.browser.src = proxySrc(nav.current);
+    updateChrome();
+  }
+});
+
+function fromTopBrowser(event) {
+  try {
+    return event.source === els.browser.contentWindow;
+  } catch {
+    return false;
+  }
+}
+
+window.addEventListener("message", (event) => {
+  const data = event.data || {};
+  if (data.source !== "sh1tp0st3r-inject") return;
+  if (data.type === "ready") {
+    if (!fromTopBrowser(event)) {
+      sendSettings();
+      return;
+    }
+    if (data.url) nav.current = data.url;
+    if (data.title) nav.title = data.title;
+    updateChrome();
+    sendSettings();
+  }
+  if (data.type === "navigate" && data.url) navigate(data.url);
+  if (data.type === "blocked" && data.url) openLockSheet(data.url);
+  if (data.type === "media" && data.url) openMediaSheet(data.url);
+  if (data.type === "secret-sheet") openSecretSheet(data.text || "");
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+persist();
+setupRefresh();
+navigate(LMO_HOME, { push: true, tab: "lmo" });
