@@ -7,6 +7,7 @@ test("keeps app shell paths out of the restored-site proxy", () => {
   assert.equal(isAppShellPath("/"), true);
   assert.equal(isAppShellPath("/proxy"), true);
   assert.equal(isAppShellPath("/js/app.js"), true);
+  assert.equal(isAppShellPath("/sounds/bob-up-1.mp3"), true);
   assert.equal(isAppShellPath("/home/forum/lastmovieoutpost/"), false);
   assert.equal(isAppShellPath("/api/3.0/forums/details"), false);
   assert.equal(isAppShellPath("/api/disqus/latest"), true);
@@ -31,6 +32,7 @@ test("maps restored Disqus and LMO paths back onto allowlisted origins", () => {
     "https://lastmovieoutpost.com/imdb-top-250-review-das-boot-1981/"
   );
   assert.equal(inferProxyTarget("/js/app.js"), null);
+  assert.equal(inferProxyTarget("/sounds/bob-up-1.mp3"), null);
   assert.equal(logicalPathFromUrl("https://disqus.com/home/forum/lastmovieoutpost/?x=1"), "/home/forum/lastmovieoutpost/?x=1");
 });
 

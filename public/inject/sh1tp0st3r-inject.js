@@ -22,6 +22,8 @@
   let voiceApi = null;
   let secretApi = null;
   let superApi = null;
+  let composerApi = null;
+  let audioApi = null;
 
   const seenEmbeds = new WeakSet();
 
@@ -85,6 +87,36 @@
     }
   }
 
+  function hostMatches(host, suffix) {
+    return host === suffix || host.endsWith("." + suffix);
+  }
+
+  function isSocialHost(host) {
+    return (
+      host === "t.co" ||
+      host === "fb.watch" ||
+      host === "fb.me" ||
+      host === "instagr.am" ||
+      hostMatches(host, "rumble.com") ||
+      hostMatches(host, "x.com") ||
+      hostMatches(host, "twitter.com") ||
+      hostMatches(host, "instagram.com") ||
+      hostMatches(host, "facebook.com") ||
+      hostMatches(host, "fb.com")
+    );
+  }
+
+  function isSocialAssetHost(host) {
+    return (
+      isSocialHost(host) ||
+      hostMatches(host, "twimg.com") ||
+      hostMatches(host, "cdninstagram.com") ||
+      hostMatches(host, "fbcdn.net") ||
+      hostMatches(host, "facebook.net") ||
+      hostMatches(host, "fbsbx.com")
+    );
+  }
+
   function isBrowsable(url) {
     try {
       const host = new URL(url).hostname.toLowerCase();
@@ -94,7 +126,8 @@
         host === "disqus.com" ||
         host.endsWith(".disqus.com") ||
         host === "disq.us" ||
-        host.endsWith(".disq.us")
+        host.endsWith(".disq.us") ||
+        isSocialHost(host)
       );
     } catch {
       return false;
@@ -129,7 +162,8 @@
         host === "disquscdn.com" ||
         host.endsWith(".disquscdn.com") ||
         host === "gravatar.com" ||
-        host.endsWith(".gravatar.com")
+        host.endsWith(".gravatar.com") ||
+        isSocialAssetHost(host)
       );
     } catch {
       return false;
@@ -209,8 +243,18 @@
       const current = frame.getAttribute("src") || "";
       if (current.includes("/proxy?url=")) return;
       const raw = unwrapProxy(current);
-      if (/disqus\.com|disq\.us|disquscdn\.com/i.test(raw)) {
+      if (/disqus\.com|disq\.us|disquscdn\.com/i.test(raw) || isBrowsable(raw) || shouldProxyAsset(raw)) {
         frame.setAttribute("src", proxyAsset(raw));
+      } else if (raw && !raw.startsWith("about:") && !raw.startsWith("/proxy")) {
+        try {
+          const absolute = absolutize(raw);
+          if (!isBrowsable(absolute) && !shouldProxyAsset(absolute)) {
+            frame.setAttribute("data-s1p-blocked-frame", absolute);
+            frame.setAttribute("src", "about:blank");
+          }
+        } catch {
+          /* keep the original frame source */
+        }
       }
     });
     collectMatches(root, "script[src]").forEach((script) => {
@@ -482,6 +526,7 @@
         overflow: auto !important;
       }
       ${chatFxApi?.chatFxCss?.() || ""}
+      ${composerApi?.composerToolsCss?.() || ""}
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -506,7 +551,7 @@
       event.preventDefault();
       event.stopPropagation();
       if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
-      else post({ type: "blocked", url: absolute });
+      else post({ type: "blocked", url: absolute, background: false });
     },
     true
   );
@@ -520,7 +565,7 @@
       const absolute = absolutize(action);
       if (!isBrowsable(absolute)) {
         event.preventDefault();
-        post({ type: "blocked", url: absolute });
+        post({ type: "blocked", url: absolute, background: false });
       }
     },
     true
@@ -537,6 +582,7 @@
       scanChatFx(document);
       scanSecrets(document);
       placeSecretButtons();
+      scanComposerUi(document);
       forwardToFrames(data);
     }
     if (data.type === "jump-newest") jumpToNewest();
@@ -549,11 +595,19 @@
       scanChatFx(document);
       scanSecrets(document);
       placeSecretButtons();
+      scanComposerUi(document);
       forwardToFrames(data);
     }
     if (data.type === "insert-composer" && data.text) {
-      insertIntoComposer(data.text);
+      insertIntoComposer(data.text, data.composerId);
       forwardToFrames(data);
+    }
+    if (data.type === "composer-action") {
+      handleComposerAction(data);
+      forwardToFrames(data);
+    }
+    if (data.type === "play-voice" && data.action && voiceApi) {
+      voiceApi.playVoiceAction(data.action);
     }
     if (data.type === "encrypt-composer") {
       encryptComposerInPlace();
@@ -590,6 +644,7 @@
         scanChatFx(node);
         scanSecrets(node);
         placeSecretButtons();
+        scanComposerUi(node);
       });
     }
     applyPeopleRules();
@@ -597,30 +652,58 @@
     revealDisqusHome();
   });
 
-  function insertIntoComposer(text) {
-    const selectors = [
-      "textarea.textarea",
-      "textarea[placeholder]",
-      "[contenteditable='true']",
-      ".public-DraftEditor-content",
-    ];
-    for (const selector of selectors) {
-      const node = document.querySelector(selector);
-      if (!node) continue;
-      node.focus();
-      if (node.isContentEditable) {
-        node.textContent = `${node.textContent || ""}${node.textContent ? " " : ""}${text}`;
-        node.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      } else {
-        const start = node.selectionStart || node.value.length;
-        const next = `${node.value.slice(0, start)}${node.value ? " " : ""}${text}${node.value.slice(start)}`;
-        node.value = next;
-        node.dispatchEvent(new Event("input", { bubbles: true }));
+  function insertIntoComposer(text, composerId) {
+    if (composerApi) {
+      const result = composerApi.applyComposerAction(composerId || composerApi.getActiveComposer()?.id, "insert", { text });
+      if (result?.ok) {
+        post({ type: "inserted", ok: true, composerId: result.composerId });
+        return true;
       }
-      post({ type: "inserted", ok: true });
-      return true;
     }
-    return false;
+    const node = composerNode();
+    if (!node) return false;
+    node.focus();
+    if (node.isContentEditable) {
+      node.textContent = `${node.textContent || ""}${node.textContent ? " " : ""}${text}`;
+      node.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    } else {
+      const start = node.selectionStart || node.value.length;
+      const next = `${node.value.slice(0, start)}${node.value ? " " : ""}${text}${node.value.slice(start)}`;
+      node.value = next;
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    post({ type: "inserted", ok: true });
+    return true;
+  }
+
+  function composerHandlers() {
+    return {
+      onAction(detail) {
+        if (detail.action === "drive") {
+          post({ type: "composer-drive", composerId: detail.composerId });
+          return;
+        }
+        if (detail.action === "secret") {
+          encryptComposerInPlace(detail.composerId);
+          return;
+        }
+        if (detail.action === "meme") {
+          post({ type: "composer-meme", composerId: detail.composerId });
+        }
+      },
+    };
+  }
+
+  function scanComposerUi(root) {
+    if (!composerApi) return;
+    composerApi.scanComposerTools(root && root.querySelectorAll ? root : document, composerHandlers());
+  }
+
+  async function handleComposerAction(data) {
+    if (!composerApi) return;
+    if (data.action === "insert" && data.text) {
+      insertIntoComposer(data.text, data.composerId);
+    }
   }
 
   function driveBadge() {
@@ -833,10 +916,10 @@
         return true;
       }
       if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
-      else post({ type: "blocked", url: absolute });
+      else post({ type: "blocked", url: absolute, background: !newTab });
       return true;
     } catch {
-      post({ type: "blocked", url: target });
+      post({ type: "blocked", url: target, background: true });
       return true;
     }
   }
@@ -907,6 +990,24 @@
         if (isBrowsable(absolute) || absolute.startsWith(location.origin)) return replace(url);
         interceptExternal(absolute);
       };
+      const hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype, "href") || Object.getOwnPropertyDescriptor(window.location, "href");
+      if (hrefDesc && typeof hrefDesc.set === "function") {
+        Object.defineProperty(window.location, "href", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return hrefDesc.get.call(window.location);
+          },
+          set(url) {
+            const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
+            if (isBrowsable(absolute) || absolute.startsWith(location.origin) || String(url || "").startsWith("#")) {
+              hrefDesc.set.call(window.location, url);
+              return;
+            }
+            interceptExternal(absolute);
+          },
+        });
+      }
     } catch {
       /* some browsers lock location methods */
     }
@@ -935,10 +1036,15 @@
   }
 
   function composerNode() {
+    const active = composerApi?.getActiveComposer?.()?.editor;
+    if (active) return active;
     const selectors = [
+      "[data-role='editable']",
+      ".textarea[contenteditable]",
       "textarea.textarea",
       "textarea[placeholder]",
       "[contenteditable='true']",
+      "[contenteditable='plaintext-only']",
       ".public-DraftEditor-content",
     ];
     for (const selector of selectors) {
@@ -965,17 +1071,18 @@
     }
   }
 
-  async function encryptComposerInPlace() {
-    const node = composerNode();
+  async function encryptComposerInPlace(composerId) {
+    const composer = composerApi?.getComposerById?.(composerId);
+    const node = composer?.editor || composerNode();
     const text = composerText(node).trim();
     if (!node || !text) {
-      post({ type: "secret-sheet", text: "" });
+      post({ type: "secret-sheet", text: "", composerId: composer?.id || composerId || "" });
       return;
     }
     if (!secretApi) return;
     const block = await secretApi.encryptSecret(text, settings.secretPassphrase);
     setComposerText(node, block);
-    post({ type: "secret-encrypted" });
+    post({ type: "secret-encrypted", composerId: composer?.id || composerId || "" });
   }
 
   function placeSecretButtons() {
@@ -1006,7 +1113,10 @@
         const name = voiceApi.authorNameFromComment(root) || authorName(root || document);
         const rule = voiceApi.matchVoiceRule(name, settings.voiceRules || []);
         const action = voiceApi.pickVoiceAction(rule, vote.direction);
-        if (action) voiceApi.playVoiceAction(action);
+        if (!action) return;
+        Promise.resolve(voiceApi.playVoiceAction(action)).then((result) => {
+          if (!result?.ok) post({ type: "play-voice", action, name, direction: vote.direction });
+        });
       },
       true
     );
@@ -1018,13 +1128,18 @@
       voiceApi = await import("/js/voice-match.js");
       secretApi = await import("/js/secret-message.js");
       superApi = await import("/js/super-upvote.js");
+      composerApi = await import("/js/composer-tools.js");
+      audioApi = await import("/js/audio-unlock.js");
       const style = document.getElementById("s1p-inject-style");
       if (style && chatFxApi.chatFxCss) style.textContent += chatFxApi.chatFxCss();
       if (style && secretApi.secretMessageCss) style.textContent += secretApi.secretMessageCss();
       if (style && superApi.superUpvoteCss) style.textContent += superApi.superUpvoteCss();
+      if (style && composerApi.composerToolsCss) style.textContent += composerApi.composerToolsCss();
       chatFxApi.bindChatFx(document);
       secretApi.bindSecretMessages(document);
       superApi.bindLongPressReset(document);
+      audioApi.bindAudioUnlock(document);
+      audioApi.unlockAudio().catch(() => {});
       document.addEventListener("s1p-secret-toggle", (event) => {
         const box = event.target.closest?.(".s1p-secret");
         if (!box || box.dataset.s1pRaw === "1") return;
@@ -1034,6 +1149,7 @@
       scanChatFx(document);
       await scanSecrets(document);
       placeSecretButtons();
+      scanComposerUi(document);
     } catch {
       /* enhancer modules unavailable */
     }
@@ -1305,6 +1421,7 @@
     observer.observe(document.documentElement, { childList: true, subtree: true });
     loadEnhancers();
     placeSecretButtons();
+    scanComposerUi(document);
     post({
       type: "ready",
       url: currentLogicalUrl(),

@@ -1,3 +1,5 @@
+import { isBrowsableHost } from "./hosts.js";
+
 export function unwrapProxyHref(href, base = "https://lastmovieoutpost.com/") {
   try {
     const url = new URL(String(href || ""), base);
@@ -35,14 +37,7 @@ export function resolveEmbeddedNavigation(href, pageUrl = "https://lastmovieoutp
   }
   try {
     const host = new URL(absolute).hostname.toLowerCase();
-    const browsable =
-      host === "lastmovieoutpost.com" ||
-      host.endsWith(".lastmovieoutpost.com") ||
-      host === "disqus.com" ||
-      host.endsWith(".disqus.com") ||
-      host === "disq.us" ||
-      host.endsWith(".disq.us");
-    if (browsable) return { kind: "navigate", url: absolute };
+    if (isBrowsableHost(host)) return { kind: "navigate", url: absolute };
   } catch {
     return { kind: "blocked", url: absolute };
   }

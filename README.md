@@ -4,7 +4,7 @@ Mobile-first locked browser for **Last Movie Outpost** (`lastmovieoutpost.com`) 
 
 ## What it does
 
-- Domain lock with mobile chrome: Back, Forward, Reload, `LOCKED: LMO + DISQUS`, and a URL bar that only accepts LMO or Disqus addresses
+- Domain lock with mobile chrome: Back, Forward, Reload, `LOCKED: LMO + SOCIAL`, and a URL bar that accepts Last Movie Outpost, Disqus, Rumble, X/Twitter, Instagram, and Facebook
 - Bottom tabs: **LMO**, **Disqus**, **Pinned**, **Tools**
 - Express proxy/rewriter that fetches allowed pages, strips `X-Frame-Options` / restrictive CSP, rewrites links and assets, and injects `sh1tp0st3r-inject.js`
 - Inline embeds for BitChute, Rumble (server-side oEmbed), Facebook, Instagram, YouTube/Shorts, and direct image/video/GIF URLs
@@ -13,7 +13,9 @@ Mobile-first locked browser for **Last Movie Outpost** (`lastmovieoutpost.com`) 
 - User-owned Google Drive media: Audio/Video (`.mp3` `.m4a` `.mp4` `.mov` `.webm`) and GIF/Image (`.gif` `.png` `.jpg` `.jpeg` `.webp`, 25 MB max) upload to the user's own Drive folder, optionally with a browser OAuth Client ID (`drive.file` scope). Disqus comments expand public Drive links into inline players/viewers with a Drive badge
 - Ads stay visible so LMO stays supported, but `sh1tp0st3r-inject.js` wraps common ad slots in a swipe-to-dismiss shell and an anti-click-hijack shield that requires an explicit Open Ad tap. Popups and off-site ad redirects still hit the domain lock
 - Disqus Chat FX: `{boom}`, `{throb}`, `{melt}`, `{flip}`, `{shake}`, `{rainbow}`, `{confetti}`, and `{spoiler}` markup becomes tap-to-replay animated text. Tools includes a composer and live tester
-- Bundled upvote/downvote voice reactions for LMO regulars, with fuzzy name matching and a Tools soundboard / name-match tester. Extra people and aliases can be added in Tools
+- Bundled upvote/downvote voice reactions for LMO regulars, with fuzzy name matching and a Tools soundboard / name-match tester. Extra people and aliases can be added in Tools. `/sounds/*.mp3` is served as an app asset with Range support so iPhone Safari can play the clips
+- Disqus composers get a circular **LMO** button beside the formatting toolbar. The popover stays anchored to the composer so Drive upload, Chat FX, Secret Message, and meme snippets can target that exact editor while the phone keyboard is open
+- Background ads, iframes, and off-allowlist redirects stay blocked without replacing the current tab or trapping Back on a Domain Locked error page
 - Per-post Secret Message: encrypt a reply with AES-GCM into `[[SH1T:v1:...]]` before it hits Disqus, then auto-decrypt it inside Sh1tP0$t3r as dark-purple monospace text. Optional custom group passphrase lives in Tools
 - Super Upvote Arcade Combo Mode: the first Disqus upvote tap votes normally, and later mashes keep that upvote while firing growing heat colors, confetti, arcade chimes, and combo score flashes. Tools includes a Super Upvote Masher demo. Long-press or the tiny reset control clears the combo so a real un-upvote can go through
 

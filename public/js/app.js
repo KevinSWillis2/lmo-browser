@@ -28,6 +28,15 @@ import {
   pickVoiceAction,
   playVoiceAction,
 } from "./voice-match.js";
+import { bindAudioUnlock, toolsTestAction, unlockAudio } from "./audio-unlock.js";
+import { isBrowsableUrl, isDisqusHost, hostFromUrl } from "./hosts.js";
+import {
+  createBlockedNotice,
+  isDomainLockedDocument,
+  blockedUrlFromDocument,
+  nextSafeHistoryIndex,
+  restoreTargetAfterBlock,
+} from "./blocked-nav.js";
 import {
   closeTab,
   createTabState,
@@ -82,6 +91,7 @@ const els = {
   secret: document.getElementById("btn-secret"),
   secretFab: document.getElementById("btn-secret-fab"),
   fabrow: document.getElementById("fabrow"),
+  toast: document.getElementById("toast"),
 };
 
 const state = loadState();
@@ -125,6 +135,10 @@ function persistActiveTab() {
 let refreshTimer = null;
 let refreshLeft = 0;
 let countdownTimer = null;
+let restoringFrame = false;
+let pendingComposerId = "";
+let toastTimer = 0;
+let lastBlockedNotice = { url: "", at: 0 };
 
 function persist() {
   saveState(state);
@@ -133,6 +147,26 @@ function persist() {
 
 function setStatus(text) {
   els.status.textContent = text;
+}
+
+function showToast(text) {
+  if (!els.toast) {
+    setStatus(text);
+    return;
+  }
+  els.toast.textContent = text;
+  els.toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove("show"), 3200);
+}
+
+function showBlockedNotice(url, { background = false } = {}) {
+  const now = Date.now();
+  if (lastBlockedNotice.url === url && now - lastBlockedNotice.at < 2500) return;
+  lastBlockedNotice = { url, at: now };
+  const message = createBlockedNotice(url, { background });
+  showToast(message);
+  setStatus(message);
 }
 
 function proxySrc(url) {
@@ -221,7 +255,7 @@ async function navigate(url, { push = true, tab, reload = false } = {}) {
     persistActiveTab();
     if (tab) setTab(tab, { keepBrowse: true });
     else if (nav.tab === "disqus" || nav.tab === "pinned" || nav.tab === "tools") {
-      setTab(isLmoUrl(result.url) ? "lmo" : "disqus", { keepBrowse: true });
+      setTab(isDisqusHost(hostFromUrl(result.url)) ? "disqus" : "lmo", { keepBrowse: true });
     }
     showBrowser();
     const src = proxySrc(result.url);
@@ -251,7 +285,7 @@ async function navigate(url, { push = true, tab, reload = false } = {}) {
     updateChrome();
     return;
   }
-  openLockSheet(result.url || url);
+  showBlockedNotice(result.url || url, { background: false });
   updateChrome();
 }
 
@@ -315,20 +349,7 @@ function closeSheet() {
 }
 
 function openLockSheet(url) {
-  openSheet(`
-    <h2>Domain Locked</h2>
-    <p class="muted">Sh1tP0$t3r only browses lastmovieoutpost.com and disqus.com.</p>
-    <p>${escapeHtml(url)}</p>
-    <div class="actions">
-      <button type="button" id="sheet-close">Stay here</button>
-      <button type="button" class="primary" id="sheet-external">Open Externally</button>
-    </div>
-  `);
-  document.getElementById("sheet-close").onclick = closeSheet;
-  document.getElementById("sheet-external").onclick = () => {
-    window.open(url, "_blank", "noopener,noreferrer");
-    closeSheet();
-  };
+  showBlockedNotice(url, { background: false });
 }
 
 async function openMediaSheet(url, mediaHint) {
@@ -798,11 +819,11 @@ function wireVoiceTools() {
   document.getElementById("sound-grid").onclick = async (event) => {
     const button = event.target.closest("[data-play-clip]");
     if (!button) return;
-    await playVoiceAction({
-      clip: button.dataset.playClip,
-      speech: button.dataset.playSpeech,
-      speechVoice: "female",
-    });
+    await unlockAudio();
+    const result = await playVoiceAction(
+      toolsTestAction(button.dataset.playClip, button.dataset.playSpeech)
+    );
+    setStatus(result.ok ? `Played ${button.dataset.playClip}` : "Could not play that clip");
   };
   document.getElementById("voice-match").onclick = async () => {
     const name = document.getElementById("voice-name").value.trim();
@@ -814,6 +835,7 @@ function wireVoiceTools() {
     }
     const action = pickVoiceAction(rule, "up");
     result.textContent = `${name} → ${rule.label}`;
+    await unlockAudio();
     await playVoiceAction(action);
   };
   document.getElementById("voice-toggle").onchange = (event) => {
@@ -886,6 +908,7 @@ function openMemeDrawer() {
       const snippet = state.snippets.find((item) => item.id === button.dataset.copySheet);
       if (!snippet) return;
       await copyText(snippet.value);
+      if (pendingComposerId) insertShareLink(snippet.value, pendingComposerId);
       setStatus(`Copied: ${snippet.label}`);
       closeSheet();
     };
@@ -962,7 +985,7 @@ function openSecretSheet(prefill = "") {
   document.getElementById("secret-sheet-insert").onclick = async () => {
     try {
       const block = await encryptSecret(document.getElementById("secret-sheet-input").value, secretPassphrase());
-      insertShareLink(block);
+      insertShareLink(block, pendingComposerId);
       closeSheet();
       setStatus("Encrypted secret inserted into Disqus");
     } catch (error) {
@@ -1014,11 +1037,11 @@ function wireSecretTools() {
   });
 }
 
-function insertShareLink(shareUrl) {
+function insertShareLink(shareUrl, composerId = pendingComposerId) {
   copyText(shareUrl);
   showBrowser();
   els.browser.contentWindow?.postMessage(
-    { source: "sh1tp0st3r-shell", type: "insert-composer", text: shareUrl },
+    { source: "sh1tp0st3r-shell", type: "insert-composer", text: shareUrl, composerId: composerId || "" },
     "*"
   );
   setStatus("Drive link copied — paste or insert into Disqus");
@@ -1049,7 +1072,8 @@ function setUploadMode(mode) {
   if (size) size.textContent = "";
 }
 
-function openUploadSheet() {
+function openUploadSheet(composerId = pendingComposerId) {
+  pendingComposerId = composerId || pendingComposerId;
   const token = loadDriveToken();
   uploadMode = "av";
   openSheet(`
@@ -1563,6 +1587,25 @@ async function maybeBounceDisqusLogin(url, hash = "", extra = {}) {
   return true;
 }
 
+function restoreSafeFrame(frame, blockedUrl) {
+  if (restoringFrame) return;
+  restoringFrame = true;
+  const target = restoreTargetAfterBlock({
+    currentUrl: nav.current,
+    stack: nav.stack,
+    index: nav.index,
+    homeUrl: LMO_HOME,
+  });
+  nav.current = target;
+  persistActiveTab();
+  showBlockedNotice(blockedUrl || target, { background: true });
+  frame.src = proxySrc(target);
+  updateChrome();
+  setTimeout(() => {
+    restoringFrame = false;
+  }, 900);
+}
+
 function onBrowserLoad(frame) {
   if (frame !== els.browser && frame.dataset.tabId !== tabs.activeId) return;
   sendSettings();
@@ -1575,15 +1618,12 @@ function onBrowserLoad(frame) {
     if (href.includes("/proxy?url=") || logicalFromFrame) {
       const url = logicalFromFrame || new URL(href).searchParams.get("url");
       const doc = frame.contentDocument;
-      const locked = doc?.querySelector("h1")?.textContent === "Domain Locked";
+      const locked = isDomainLockedDocument(doc);
       if (locked) {
-        const blockedUrl = doc.querySelectorAll("p")[1]?.textContent || url || href;
-        openLockSheet(blockedUrl);
-        frame.src = proxySrc(nav.current);
-        updateChrome();
+        restoreSafeFrame(frame, blockedUrlFromDocument(doc, url || href));
         return;
       }
-      if (url) {
+      if (url && isBrowsableUrl(url)) {
         nav.current = url;
         persistActiveTab();
         updateChrome();
@@ -1592,16 +1632,14 @@ function onBrowserLoad(frame) {
           errorText: doc?.querySelector("#error-message")?.textContent || "",
           captcha: Boolean(doc?.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
         });
+      } else if (url) {
+        restoreSafeFrame(frame, url);
       }
     } else if (href && !href.startsWith(location.origin)) {
-      openLockSheet(href);
-      frame.src = proxySrc(nav.current);
-      updateChrome();
+      restoreSafeFrame(frame, href);
     }
   } catch {
-    openLockSheet("An ad or external page tried to leave lastmovieoutpost.com / disqus.com.");
-    frame.src = proxySrc(nav.current);
-    updateChrome();
+    restoreSafeFrame(frame, "An ad or external page tried to leave the allowlist.");
   }
 }
 
@@ -1613,7 +1651,9 @@ els.form.addEventListener("submit", (event) => {
 
 els.back.onclick = () => {
   if (nav.index <= 0) return;
-  nav.index -= 1;
+  const nextIndex = nextSafeHistoryIndex(nav.stack, nav.index - 1);
+  if (nextIndex < 0) return;
+  nav.index = nextIndex;
   persistActiveTab();
   navigate(nav.stack[nav.index], { push: false });
 };
@@ -1668,7 +1708,7 @@ window.addEventListener("message", (event) => {
       sendSettings();
       return;
     }
-    if (data.url) nav.current = data.url;
+    if (data.url && isBrowsableUrl(data.url)) nav.current = data.url;
     if (data.title) nav.title = data.title;
     persistActiveTab();
     updateChrome();
@@ -1681,9 +1721,25 @@ window.addEventListener("message", (event) => {
     else navigate(data.url);
   }
   if (data.type === "open-tab" && data.url) openInNewTab(data.url);
-  if (data.type === "blocked" && data.url) openLockSheet(data.url);
+  if ((data.type === "blocked" || data.type === "blocked-frame") && data.url) {
+    showBlockedNotice(data.url, { background: data.background !== false || data.type === "blocked-frame" });
+  }
   if (data.type === "media" && data.url) openMediaSheet(data.url);
-  if (data.type === "secret-sheet") openSecretSheet(data.text || "");
+  if (data.type === "secret-sheet") {
+    pendingComposerId = data.composerId || pendingComposerId;
+    openSecretSheet(data.text || "");
+  }
+  if (data.type === "composer-drive") {
+    pendingComposerId = data.composerId || "";
+    openUploadSheet(pendingComposerId);
+  }
+  if (data.type === "composer-meme") {
+    pendingComposerId = data.composerId || "";
+    openMemeDrawer();
+  }
+  if (data.type === "play-voice" && data.action) {
+    playVoiceAction(data.action);
+  }
   if (data.type === "login-filled") {
     if (data.exact === false) setStatus("Saved password did not fill cleanly — tap Fill again");
     else setStatus(data.captcha ? "Filled saved login — complete the CAPTCHA, then tap Log In" : "Filled saved Disqus login");
@@ -1737,6 +1793,7 @@ function patchShellPostMessage() {
 }
 
 patchShellPostMessage();
+bindAudioUnlock(document);
 persist();
 setupRefresh();
 navigate(LMO_HOME, { push: true, tab: "lmo" });
