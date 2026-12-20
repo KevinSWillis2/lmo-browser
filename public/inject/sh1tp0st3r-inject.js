@@ -475,6 +475,12 @@
       html.s1p-compact body { font-size: 14px !important; line-height: 1.35 !important; }
       html.s1p-compact .post, html.s1p-compact .comment, html.s1p-compact article { margin: 0 0 6px !important; padding: 6px !important; }
       html.s1p-compact img { max-height: 180px; object-fit: contain; }
+      #cmplz-cookiebanner-container { pointer-events: none; }
+      .cmplz-cookiebanner.cmplz-show, .cmplz-manage-consent, #cmplz-manage-consent {
+        pointer-events: auto;
+        max-height: min(42vh, 320px) !important;
+        overflow: auto !important;
+      }
       ${chatFxApi?.chatFxCss?.() || ""}
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -1033,37 +1039,65 @@
     return /disqus\.com\/(?:next\/login|profile\/login)/i.test(currentLogicalUrl());
   }
 
+  function isMaskedSecret(value) {
+    return /^[•●∙*]+$/.test(String(value || ""));
+  }
+
+  function setNativeFieldValue(field, value) {
+    if (!field) return;
+    const next = String(value ?? "");
+    try {
+      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      if (desc?.set) desc.set.call(field, next);
+      else field.value = next;
+    } catch {
+      field.value = next;
+    }
+  }
+
   function fillDisqusLogin(data) {
     if (!isDisqusLoginPage() && !document.querySelector("#auth-form, input[name='username'], input[name='password']")) {
       return false;
     }
     const username =
-      document.querySelector("#username") ||
       document.querySelector('input[name="username"]') ||
+      document.querySelector("#username") ||
       document.querySelector('input[type="email"]');
     const password =
-      document.querySelector("#password") ||
       document.querySelector('input[name="password"]') ||
-      document.querySelector('input[type="password"]');
-    if (!username || !password) return false;
+      document.querySelector('input[type="password"]') ||
+      document.querySelector("#password");
+    if (!username || !password || password.tagName !== "INPUT") return false;
+    const userValue = String(data.username || "");
+    const passValue = String(data.password || "");
+    if (!passValue || isMaskedSecret(passValue)) return false;
     username.focus();
-    username.value = String(data.username || "");
+    setNativeFieldValue(username, "");
+    setNativeFieldValue(username, userValue);
     username.dispatchEvent(new Event("input", { bubbles: true }));
     username.dispatchEvent(new Event("change", { bubbles: true }));
     password.focus();
-    password.value = String(data.password || "");
+    setNativeFieldValue(password, "");
+    setNativeFieldValue(password, passValue);
     password.dispatchEvent(new Event("input", { bubbles: true }));
     password.dispatchEvent(new Event("change", { bubbles: true }));
+    if (password.value !== passValue) setNativeFieldValue(password, passValue);
     const captcha = Boolean(
-      document.querySelector(".g-recaptcha, iframe[src*='recaptcha'], textarea[name='g-recaptcha-response']")
+      document.querySelector(".g-recaptcha, iframe[src*='recaptcha'], textarea[name='g-recaptcha-response'], #error-message")
     );
     if (data.submit && !captcha) {
       const form = document.querySelector("#auth-form") || username.form;
       if (form?.requestSubmit) form.requestSubmit();
       else form?.submit();
     }
-    post({ type: "login-filled", captcha, submitted: Boolean(data.submit && !captcha) });
-    return true;
+    post({
+      type: "login-filled",
+      captcha,
+      submitted: Boolean(data.submit && !captcha),
+      passwordLength: String(password.value || "").length,
+      exact: password.value === passValue,
+    });
+    return password.value === passValue;
   }
 
   function watchDisqusAuth() {
@@ -1075,6 +1109,8 @@
         type: "disqus-auth",
         url: currentLogicalUrl(),
         hash: location.hash || "",
+        errorText: document.querySelector("#error-message")?.textContent || "",
+        captcha: Boolean(document.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
       });
     };
     window.addEventListener("hashchange", report);
@@ -1188,6 +1224,9 @@
       type: "ready",
       url: currentLogicalUrl(),
       title: document.title || "",
+      hash: location.hash || "",
+      errorText: document.querySelector("#error-message")?.textContent || "",
+      captcha: Boolean(document.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
     });
   }
 

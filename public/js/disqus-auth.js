@@ -53,6 +53,13 @@ export function disqusAuthHashState(hashOrUrl) {
   return "";
 }
 
+export function loginPageLooksFailed({ hash = "", currentUrl = "", errorText = "", captcha = false } = {}) {
+  const state = disqusAuthHashState(hash || currentUrl);
+  if (state === "fail" || state === "cancel" || state === "start") return true;
+  if (captcha) return true;
+  return /captcha|incorrect|invalid|error|could not|unable to log/i.test(String(errorText || ""));
+}
+
 export function shouldBounceDisqusLogin({
   currentUrl,
   hash = "",
@@ -60,15 +67,16 @@ export function shouldBounceDisqusLogin({
   sawLogin = false,
   loginCompleted = false,
   returnUrl = "",
+  failed = false,
 } = {}) {
   if (!returnUrl) return false;
   const state = disqusAuthHashState(hash || currentUrl);
+  if (failed || state === "fail" || state === "cancel" || state === "start") return false;
   if (state === "success") return true;
-  if (isDisqusLoginSuccessUrl(currentUrl) && (authenticated || sawLogin || loginCompleted)) return true;
-  if ((authenticated || loginCompleted) && sawLogin && isDisqusLoginUrl(currentUrl) && state !== "fail" && state !== "start") {
-    return true;
-  }
-  if (loginCompleted && isDisqusLoginUrl(currentUrl) && state !== "fail") return true;
+  // A 200 on /next/login/ is the form itself, including CAPTCHA and bad-password reloads.
+  if (isDisqusLoginUrl(currentUrl)) return false;
+  if (isDisqusLoginSuccessUrl(currentUrl) && authenticated && (sawLogin || loginCompleted)) return true;
+  if (authenticated && loginCompleted && sawLogin && !isDisqusLoginUrl(currentUrl)) return true;
   return false;
 }
 

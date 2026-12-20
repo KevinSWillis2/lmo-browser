@@ -40,6 +40,7 @@ import {
 import {
   disqusAuthHashState,
   isDisqusLoginUrl,
+  loginPageLooksFailed,
   pickLoginReturnUrl,
   shouldBounceDisqusLogin,
 } from "./disqus-auth.js";
@@ -224,21 +225,24 @@ async function navigate(url, { push = true, tab } = {}) {
     }
     showBrowser();
     const src = proxySrc(result.url);
-    if (nav.mode === "live" && isLmoUrl(result.url)) {
-      try {
-        const probe = await fetch(src, { method: "GET" });
-        if (probe.headers.get("X-Sh1tp0st3r-Challenge") === "1") {
-          nav.mode = "reader";
-          setStatus("Live LMO hit a challenge — switched to reader + Disqus");
-        }
-      } catch {
-        nav.mode = "reader";
-      }
-    }
-    els.browser.src = proxySrc(result.url);
+    els.browser.src = src;
     updateChrome();
     sendSettings();
     renderLoginFill();
+    if (nav.mode === "live" && isLmoUrl(result.url)) {
+      fetch(src, { method: "GET" })
+        .then((probe) => {
+          if (probe.headers.get("X-Sh1tp0st3r-Challenge") === "1") {
+            nav.mode = "reader";
+            setStatus("Live LMO hit a challenge — switched to reader + Disqus");
+            els.browser.src = proxySrc(result.url);
+          }
+        })
+        .catch(() => {
+          nav.mode = "reader";
+          els.browser.src = proxySrc(result.url);
+        });
+    }
     return;
   }
   if (result.kind === "media") {
@@ -1485,21 +1489,43 @@ async function disqusAuthenticated() {
   }
 }
 
-async function maybeBounceDisqusLogin(url, hash = "") {
+function currentLoginFrameState() {
+  try {
+    const doc = els.browser?.contentDocument;
+    return {
+      hash: els.browser?.contentWindow?.location?.hash || "",
+      errorText: doc?.querySelector("#error-message")?.textContent || "",
+      captcha: Boolean(doc?.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
+    };
+  } catch {
+    return { hash: "", errorText: "", captcha: false };
+  }
+}
+
+async function maybeBounceDisqusLogin(url, hash = "", extra = {}) {
   const tab = activeTab();
   if (!tab) return false;
+  const frameState = currentLoginFrameState();
+  const resolvedHash = hash || extra.hash || frameState.hash || "";
+  const failed = loginPageLooksFailed({
+    hash: resolvedHash,
+    currentUrl: url,
+    errorText: extra.errorText || frameState.errorText,
+    captcha: Boolean(extra.captcha || frameState.captcha),
+  });
   const returnUrl = pickLoginReturnUrl([tab.loginReturnUrl, tab.openerId && findTab(tabs, tab.openerId)?.url, LMO_HOME]);
   const authenticated = await disqusAuthenticated();
-  if (disqusAuthHashState(hash) === "success" || (authenticated && tab.sawDisqusLogin && !isDisqusLoginUrl(url))) {
+  if (!failed && (disqusAuthHashState(resolvedHash) === "success" || (authenticated && tab.sawDisqusLogin && !isDisqusLoginUrl(url)))) {
     tab.loginCompleted = true;
   }
   const bounce = shouldBounceDisqusLogin({
     currentUrl: url,
-    hash,
+    hash: resolvedHash,
     authenticated,
     sawLogin: tab.sawDisqusLogin || isDisqusLoginUrl(url),
     loginCompleted: tab.loginCompleted,
     returnUrl,
+    failed,
   });
   if (!bounce) return false;
   tab.loginCompleted = true;
@@ -1546,7 +1572,10 @@ function onBrowserLoad(frame) {
         persistActiveTab();
         updateChrome();
         renderLoginFill();
-        maybeBounceDisqusLogin(url, frame.contentWindow?.location?.hash || "");
+        maybeBounceDisqusLogin(url, frame.contentWindow?.location?.hash || "", {
+          errorText: doc?.querySelector("#error-message")?.textContent || "",
+          captcha: Boolean(doc?.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
+        });
       }
     } else if (href && !href.startsWith(location.origin)) {
       openLockSheet(href);
@@ -1629,7 +1658,7 @@ window.addEventListener("message", (event) => {
     updateChrome();
     sendSettings();
     renderLoginFill();
-    maybeBounceDisqusLogin(data.url || nav.current, "");
+    maybeBounceDisqusLogin(data.url || nav.current, data.hash || "", data);
   }
   if (data.type === "navigate" && data.url) navigate(data.url);
   if (data.type === "open-tab" && data.url) openInNewTab(data.url);
@@ -1637,26 +1666,32 @@ window.addEventListener("message", (event) => {
   if (data.type === "media" && data.url) openMediaSheet(data.url);
   if (data.type === "secret-sheet") openSecretSheet(data.text || "");
   if (data.type === "login-filled") {
-    setStatus(data.captcha ? "Filled saved login — complete the CAPTCHA, then tap Log In" : "Filled saved Disqus login");
+    if (data.exact === false) setStatus("Saved password did not fill cleanly — tap Fill again");
+    else setStatus(data.captcha ? "Filled saved login — complete the CAPTCHA, then tap Log In" : "Filled saved Disqus login");
   }
   if (data.type === "disqus-auth" || data.type === "disqus-auth-close" || data.type === "close-popup") {
     const hash = data.hash || "";
     const url = data.url || nav.current;
-    if ((data.type === "close-popup" || data.type === "disqus-auth-close") && disqusAuthHashState(hash) !== "success") {
-      const tab = activeTab();
-      if (tab?.openerId && (isDisqusLoginUrl(tab.url) || tab.sawDisqusLogin)) {
-        const returnUrl = pickLoginReturnUrl([tab.loginReturnUrl, findTab(tabs, tab.openerId)?.url, LMO_HOME]);
-        const frame = tabFrames.get(tab.id);
-        frame?.remove();
-        tabFrames.delete(tab.id);
-        closeTab(tabs, tab.id);
-        switchTab(tabs, tab.openerId);
-        showActiveFrame();
-        navigate(returnUrl, { push: false });
+    const state = disqusAuthHashState(hash);
+    if (data.type === "close-popup" || data.type === "disqus-auth-close") {
+      if (state === "cancel") {
+        const tab = activeTab();
+        if (tab?.openerId && (isDisqusLoginUrl(tab.url) || tab.sawDisqusLogin)) {
+          const returnUrl = pickLoginReturnUrl([tab.loginReturnUrl, findTab(tabs, tab.openerId)?.url, LMO_HOME]);
+          const frame = tabFrames.get(tab.id);
+          frame?.remove();
+          tabFrames.delete(tab.id);
+          closeTab(tabs, tab.id);
+          switchTab(tabs, tab.openerId);
+          showActiveFrame();
+          navigate(returnUrl, { push: false });
+        }
+        return;
       }
+      maybeBounceDisqusLogin(url, hash, data);
       return;
     }
-    maybeBounceDisqusLogin(url, hash);
+    maybeBounceDisqusLogin(url, hash, data);
   }
 });
 

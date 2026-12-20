@@ -30,6 +30,7 @@ test("detects and clears a Disqus authenticated session jar", async () => {
   ]);
   assert.match(cookieHeaderFor(sessionId, "disqus.com"), /sessionid=logged-in/);
   assert.match(cookieHeaderFor(sessionId, "lastmovieoutpost.disqus.com"), /csrftoken=token/);
+  assert.match(cookieHeaderFor(sessionId, "disqus.com"), /disqusauth=1\|user/);
   assert.equal(hasDisqusAuth(sessionId), true);
   clearDisqusCookies(sessionId);
   assert.equal(hasDisqusAuth(sessionId), false);
