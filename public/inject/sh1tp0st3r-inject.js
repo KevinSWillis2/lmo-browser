@@ -500,7 +500,7 @@
         event.preventDefault();
         event.stopPropagation();
         const blank = String(anchor.getAttribute("target") || "").toLowerCase() === "_blank";
-        post({ type: blank ? "open-tab" : "navigate", url: absolute });
+        post({ type: blank || shouldOpenDisqusLoginTab(absolute) ? "open-tab" : "navigate", url: absolute });
         return;
       }
       event.preventDefault();
@@ -561,6 +561,10 @@
     }
     if (data.type === "fill-login") {
       fillDisqusLogin(data);
+      forwardToFrames(data);
+    }
+    if (data.type === "disqus-logout") {
+      clearDisqusBrowserSession();
       forwardToFrames(data);
     }
   });
@@ -825,7 +829,7 @@
     try {
       const absolute = new URL(target, currentLogicalUrl()).href;
       if (isBrowsable(absolute)) {
-        post({ type: newTab ? "open-tab" : "navigate", url: absolute });
+        post({ type: newTab || shouldOpenDisqusLoginTab(absolute) ? "open-tab" : "navigate", url: absolute });
         return true;
       }
       if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
@@ -1039,6 +1043,11 @@
     return /disqus\.com\/(?:next\/login|profile\/login)/i.test(currentLogicalUrl());
   }
 
+  function shouldOpenDisqusLoginTab(url) {
+    if (isDisqusLoginPage()) return false;
+    return /(?:^|\/\/|\.)disqus\.com\/(?:next\/login|profile\/login)/i.test(String(url || ""));
+  }
+
   function isMaskedSecret(value) {
     return /^[•●∙*]+$/.test(String(value || ""));
   }
@@ -1174,17 +1183,92 @@
     }
   }
 
-  function installMessageProxy() {
-    const original = Window.prototype.postMessage;
-    Window.prototype.postMessage = function (message, targetOrigin, transfer) {
-      let origin = targetOrigin;
-      if (typeof origin === "string" && origin !== "*" && origin !== location.origin) origin = "*";
-      if (transfer !== undefined) return original.call(this, message, origin, transfer);
-      return original.call(this, message, origin);
+  function rewritePostMessageOrigin(recipient, targetOrigin) {
+    if (targetOrigin == null || targetOrigin === "*") return targetOrigin || "*";
+    if (typeof targetOrigin !== "string") return "*";
+    try {
+      const recipientOrigin = recipient?.location?.origin;
+      if (recipientOrigin && targetOrigin !== recipientOrigin) return recipientOrigin;
+    } catch {
+      return "*";
+    }
+    if (targetOrigin !== location.origin) return location.origin;
+    return targetOrigin;
+  }
+
+  function patchWindowPostMessage(win) {
+    if (!win || win.__s1pPostMessagePatched) return;
+    try {
+      const original = win.postMessage.bind(win);
+      const patched = function (message, targetOrigin, transfer) {
+        const origin = rewritePostMessageOrigin(win, targetOrigin);
+        if (transfer !== undefined) return original(message, origin, transfer);
+        return original(message, origin);
+      };
+      win.postMessage = patched;
+      win.__s1pPostMessagePatched = true;
+    } catch {
+      /* cross-origin windows cannot be patched from here */
+    }
+  }
+
+  function installCookieDomainFix() {
+    const proto = typeof Document !== "undefined" ? Document.prototype : null;
+    const desc =
+      (proto && Object.getOwnPropertyDescriptor(proto, "cookie")) ||
+      Object.getOwnPropertyDescriptor(HTMLDocument.prototype, "cookie");
+    if (!desc || typeof desc.set !== "function" || typeof desc.get !== "function") return;
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return desc.get.call(document);
+      },
+      set(value) {
+        const next = String(value || "").replace(/;\s*domain=\.?([^;]+)/gi, (full, domain) => {
+          const host = String(domain || "").replace(/^\./, "").toLowerCase();
+          if (host === "disqus.com" || host.endsWith(".disqus.com") || host === "disq.us" || host.endsWith(".disq.us")) {
+            return "";
+          }
+          return full;
+        });
+        return desc.set.call(document, next);
+      },
+    });
+  }
+
+  function clearDisqusBrowserSession() {
+    try {
+      window.localStorage?.removeItem("sessionId");
+      window.sessionStorage?.removeItem("sessionId");
+    } catch {
+      /* storage can be blocked */
+    }
+    const expire = (name) => {
+      document.cookie = `${name}=; Path=/; Max-Age=0`;
     };
+    ["disqusauth", "csrftoken", "dos", "sessionid"].forEach(expire);
+  }
+
+  function installMessageProxy() {
+    patchWindowPostMessage(window);
+    try {
+      if (window.parent && window.parent !== window) patchWindowPostMessage(window.parent);
+    } catch {
+      /* parent can be cross-origin */
+    }
+    try {
+      if (window.top && window.top !== window) patchWindowPostMessage(window.top);
+    } catch {
+      /* top can be cross-origin */
+    }
     window.addEventListener(
       "message",
       (event) => {
+        if (event.data?.source === "sh1tp0st3r-shell" && event.data?.type === "disqus-logout") {
+          clearDisqusBrowserSession();
+          return;
+        }
         if (event.__s1pForged || event.origin !== location.origin) return;
         if (!isDisqusBusMessage(event.data)) return;
         event.stopImmediatePropagation();
@@ -1203,6 +1287,7 @@
   restoreLogicalPath();
   installAssetProxy();
   installDisqusFrameBoot();
+  installCookieDomainFix();
   installMessageProxy();
   watchDisqusAuth();
   stripFrameLocks();

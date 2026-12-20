@@ -2,7 +2,13 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyNavigation, parseHttpUrl } from "./lib/allowlist.js";
-import { clearDisqusCookies, getSessionId, hasDisqusAuth } from "./lib/cookies.js";
+import {
+  clearDisqusCookies,
+  expiredMirroredDisqusCookieHeaders,
+  getSessionId,
+  hasDisqusAuth,
+  mirroredDisqusCookieHeaders,
+} from "./lib/cookies.js";
 import { inferProxyTarget, isAppShellPath } from "./lib/proxy-path.js";
 import { isDisqusLoginUrl, shouldBounceDisqusLogin } from "./lib/disqus-auth.js";
 import { inspectDriveFile, streamDriveMedia } from "./lib/drive.js";
@@ -102,11 +108,17 @@ app.get("/api/disqus/latest", async (_req, res) => {
 
 app.get("/api/disqus/session", (req, res) => {
   const sessionId = getSessionId(req, res);
+  for (const header of mirroredDisqusCookieHeaders(sessionId, req)) {
+    res.append("Set-Cookie", header);
+  }
   res.json({ ok: true, authenticated: hasDisqusAuth(sessionId) });
 });
 
 app.post("/api/disqus/logout", (req, res) => {
   const sessionId = getSessionId(req, res);
+  for (const header of expiredMirroredDisqusCookieHeaders(sessionId, req)) {
+    res.append("Set-Cookie", header);
+  }
   const removed = clearDisqusCookies(sessionId);
   res.json({ ok: true, authenticated: false, removed });
 });
