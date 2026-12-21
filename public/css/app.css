@@ -392,6 +392,10 @@ button {
 }
 
 .embed-preview iframe { aspect-ratio: 16 / 9; }
+.embed-preview .s1p-suno-player { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 10px; background: #121722; border-radius: 12px; }
+.embed-preview .s1p-suno-cover { width: 64px; height: 64px; max-height: 64px; object-fit: cover; border-radius: 10px; }
+.embed-preview .s1p-suno-player audio { width: 100%; max-height: none; }
+.embed-preview .s1p-suno-embed { width: 100%; min-height: 240px; max-height: none; aspect-ratio: auto; border: 0; }
 
 #embed-clear { width: 100%; margin-top: 8px; }
 

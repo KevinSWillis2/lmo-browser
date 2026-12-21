@@ -11,6 +11,8 @@ test("keeps app shell paths out of the restored-site proxy", () => {
   assert.equal(isAppShellPath("/home/forum/lastmovieoutpost/"), false);
   assert.equal(isAppShellPath("/api/3.0/forums/details"), false);
   assert.equal(isAppShellPath("/api/disqus/latest"), true);
+  assert.equal(isAppShellPath("/api/super-upvotes"), true);
+  assert.equal(isAppShellPath("/api/suno-media"), true);
   assert.equal(isAppShellPath("/imdb-top-250-review-das-boot-1981/"), false);
 });
 

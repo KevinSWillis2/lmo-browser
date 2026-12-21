@@ -24,6 +24,7 @@
   let superApi = null;
   let composerApi = null;
   let audioApi = null;
+  let sunoApi = null;
 
   const seenEmbeds = new WeakSet();
 
@@ -134,13 +135,29 @@
     }
   }
 
+  function isSunoHost(host) {
+    return host === "suno.com" || host.endsWith(".suno.com") || host === "suno.ai" || host.endsWith(".suno.ai") || host === "d2lwuy8qc234o3.cloudfront.net";
+  }
+
+  function isSunoEmbedUrl(url) {
+    return /(?:suno\.com|suno\.ai)\/embed\//i.test(String(url || ""));
+  }
+
+  function isSunoPage() {
+    try {
+      return isSunoHost(new URL(currentLogicalUrl()).hostname);
+    } catch {
+      return false;
+    }
+  }
+
   function looksLikeMedia(url) {
     if (/facebook\.com|fb\.watch|instagram\.com/i.test(url)) {
       return /\/(videos|reel|reels|p|tv|watch|posts|photo|photos|share)\b|fb\.watch/i.test(url);
     }
-    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|\.(mp4|webm|mov|mp3|m4a|gif|png|jpe?g|webp)(\?|#|$)/i.test(
+    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|suno\.com\/(?:song|embed|s)\/|suno\.ai\/(?:song|embed)\//i.test(
       url
-    );
+    ) || /\.(mp4|webm|mov|mp3|m4a|gif|png|jpe?g|webp)(\?|#|$)/i.test(url);
   }
 
   function proxyAsset(url) {
@@ -163,6 +180,7 @@
         host.endsWith(".disquscdn.com") ||
         host === "gravatar.com" ||
         host.endsWith(".gravatar.com") ||
+        isSunoHost(host) ||
         isSocialAssetHost(host)
       );
     } catch {
@@ -241,8 +259,12 @@
   function rewriteDisqusFrames(root) {
     collectMatches(root, "iframe[src]").forEach((frame) => {
       const current = frame.getAttribute("src") || "";
-      if (current.includes("/proxy?url=")) return;
       const raw = unwrapProxy(current);
+      if (isSunoEmbedUrl(raw)) {
+        if (current !== raw) frame.setAttribute("src", raw);
+        return;
+      }
+      if (current.includes("/proxy?url=")) return;
       if (/disqus\.com|disq\.us|disquscdn\.com/i.test(raw) || isBrowsable(raw) || shouldProxyAsset(raw)) {
         frame.setAttribute("src", proxyAsset(raw));
       } else if (raw && !raw.startsWith("about:") && !raw.startsWith("/proxy")) {
@@ -295,7 +317,44 @@
       body.appendChild(driveBadge());
     }
 
-    if (info.provider === "drive-audio" || info.provider === "audio") {
+    if (info.provider === "suno") {
+      if (sunoApi?.mountSunoPlayer) {
+        body.appendChild(sunoApi.mountSunoPlayer(document, info, originalUrl));
+      } else {
+        const card = document.createElement("div");
+        card.className = "s1p-suno-player";
+        const name = document.createElement("div");
+        name.className = "s1p-suno-title";
+        name.textContent = info.title || "Suno song";
+        card.appendChild(name);
+        if (info.streamUrl && info.playable !== false && !info.fallback) {
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.playsInline = true;
+          audio.setAttribute("playsinline", "");
+          audio.setAttribute("webkit-playsinline", "");
+          audio.preload = "metadata";
+          audio.src = info.streamUrl;
+          audio.addEventListener("error", () => {
+            if (!info.embedUrl || card.dataset.fallback === "1") return;
+            card.dataset.fallback = "1";
+            const iframe = document.createElement("iframe");
+            iframe.className = "s1p-suno-embed";
+            iframe.src = info.embedUrl;
+            iframe.loading = "lazy";
+            audio.replaceWith(iframe);
+          });
+          card.appendChild(audio);
+        } else if (info.embedUrl) {
+          const iframe = document.createElement("iframe");
+          iframe.className = "s1p-suno-embed";
+          iframe.src = info.embedUrl;
+          iframe.loading = "lazy";
+          card.appendChild(iframe);
+        }
+        body.appendChild(card);
+      }
+    } else if (info.provider === "drive-audio" || info.provider === "audio") {
       const card = document.createElement("div");
       card.className = "s1p-drive-audio";
       const name = document.createElement("div");
@@ -402,6 +461,7 @@
   }
 
   function scanEmbeds(root) {
+    if (isSunoPage()) return;
     const scope = root && root.querySelectorAll ? root : document;
     scope.querySelectorAll("a[href]").forEach((anchor) => {
       enhanceLink(anchor);
@@ -527,6 +587,12 @@
       }
       ${chatFxApi?.chatFxCss?.() || ""}
       ${composerApi?.composerToolsCss?.() || ""}
+      ${sunoApi?.sunoPlayerCss?.() || ""}
+      .s1p-suno-player { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 10px; background: #121722; }
+      .s1p-suno-cover { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; background: #0b0e16; }
+      .s1p-suno-title { color: #eef2e8; font: 800 13px/1.3 -apple-system, sans-serif; }
+      .s1p-suno-player audio, .s1p-suno-embed { width: 100%; }
+      .s1p-suno-embed { min-height: 180px; border: 0; background: #000; }
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -645,6 +711,7 @@
         scanSecrets(node);
         placeSecretButtons();
         scanComposerUi(node);
+        superApi?.syncSharedSuperUpvotes?.(node);
       });
     }
     applyPeopleRules();
@@ -1130,11 +1197,13 @@
       superApi = await import("/js/super-upvote.js");
       composerApi = await import("/js/composer-tools.js");
       audioApi = await import("/js/audio-unlock.js");
+      sunoApi = await import("/js/suno-player.js");
       const style = document.getElementById("s1p-inject-style");
       if (style && chatFxApi.chatFxCss) style.textContent += chatFxApi.chatFxCss();
       if (style && secretApi.secretMessageCss) style.textContent += secretApi.secretMessageCss();
       if (style && superApi.superUpvoteCss) style.textContent += superApi.superUpvoteCss();
       if (style && composerApi.composerToolsCss) style.textContent += composerApi.composerToolsCss();
+      if (style && sunoApi.sunoPlayerCss) style.textContent += sunoApi.sunoPlayerCss();
       chatFxApi.bindChatFx(document);
       secretApi.bindSecretMessages(document);
       superApi.bindLongPressReset(document);
@@ -1150,6 +1219,8 @@
       await scanSecrets(document);
       placeSecretButtons();
       scanComposerUi(document);
+      superApi.syncSharedSuperUpvotes?.(document);
+      scanEmbeds(document);
     } catch {
       /* enhancer modules unavailable */
     }
