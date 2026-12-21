@@ -11,4 +11,6 @@ test("parses chat fx markup and aliases", () => {
   assert.equal(parts[3].tag, "throb");
   assert.equal(canonicalFxTag("melting"), "melt");
   assert.equal(wrapChatFx("wow", "flip"), "{flip}wow{/}");
+  assert.equal(wrapChatFx("This is melting text", "melt"), "{melt}This is melting text{/}");
+  assert.equal(wrapChatFx("", "melt"), "");
 });

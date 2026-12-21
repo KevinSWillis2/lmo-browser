@@ -7,6 +7,7 @@ import {
   isBrowsableHost,
   isLmoHost,
   isPrivateIp,
+  isSunoHost,
 } from "../lib/allowlist.js";
 import { patchDisqusBootstrap, rewriteHtml, rewriteJs } from "../lib/rewrite.js";
 import { withDisqusEmbedVersion } from "../lib/disqus.js";
@@ -40,6 +41,17 @@ test("locks browsing to LMO, Disqus, and allowlisted social hosts", () => {
   assert.equal(isAllowedProxyHost("scontent.cdninstagram.com"), true);
   assert.equal(isAllowedProxyHost("scontent.xx.fbcdn.net"), true);
   assert.equal(isAllowedProxyHost("evil.example"), false);
+  assert.equal(isSunoHost("suno.com"), true);
+  assert.equal(isSunoHost("www.suno.com"), true);
+  assert.equal(isSunoHost("suno.ai"), true);
+  assert.equal(isSunoHost("cdn1.suno.ai"), true);
+  assert.equal(isSunoHost("cdn2.suno.ai"), true);
+  assert.equal(isSunoHost("audiopipe.suno.ai"), true);
+  assert.equal(isAllowedProxyHost("suno.com"), true);
+  assert.equal(isAllowedProxyHost("cdn1.suno.ai"), true);
+  assert.equal(isAllowedProxyHost("cdn2.suno.ai"), true);
+  assert.equal(isAllowedProxyHost("studio-api.prod.suno.com"), true);
+  assert.equal(isBrowsableHost("suno.com"), false);
 });
 
 test("classifies navigation and media", () => {
@@ -53,6 +65,9 @@ test("classifies navigation and media", () => {
   assert.equal(classifyNavigation("https://www.instagram.com/reel/AbC123xyz/").kind, "browse");
   assert.equal(classifyNavigation("https://www.facebook.com/watch/?v=10153231379946729").kind, "browse");
   assert.equal(classifyNavigation("https://example.com/out").kind, "blocked");
+  assert.equal(classifyNavigation("https://suno.com/song/5c43d35b-0175-4349-aced-ddf8b67e3f26").kind, "media");
+  assert.equal(classifyNavigation("https://suno.com/s/KOsjD3sC38V5UA23").kind, "media");
+  assert.equal(classifyNavigation("https://suno.ai/song/5c43d35b-0175-4349-aced-ddf8b67e3f26").kind, "media");
   assert.equal(
     classifyNavigation("https://drive.google.com/file/d/1IF_xefBFz9DlX22kLSpnSgPEXrF_FcRp/view?usp=sharing#sh1tp0st3r-audio").kind,
     "media"
@@ -82,6 +97,14 @@ test("builds embed targets", () => {
 
   const driveGif = classifyMedia("https://drive.google.com/file/d/1IF_xefBFz9DlX22kLSpnSgPEXrF_FcRp/view#sh1tp0st3r-gif");
   assert.equal(driveGif.provider, "drive-gif");
+
+  const suno = classifyMedia("https://suno.com/song/5c43d35b-0175-4349-aced-ddf8b67e3f26");
+  assert.equal(suno.provider, "suno");
+  assert.equal(suno.needsSunoResolve, true);
+  assert.equal(suno.embedUrl, "https://suno.com/embed/5c43d35b-0175-4349-aced-ddf8b67e3f26");
+  const sunoShort = classifyMedia("https://suno.com/s/KOsjD3sC38V5UA23");
+  assert.equal(sunoShort.provider, "suno");
+  assert.equal(sunoShort.shortId, "KOsjD3sC38V5UA23");
 });
 
 test("extracts Drive folder and file ids", () => {

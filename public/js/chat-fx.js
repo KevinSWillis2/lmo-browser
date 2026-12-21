@@ -42,7 +42,8 @@ export function parseChatFx(text) {
 
 export function wrapChatFx(text, tag) {
   const canonical = canonicalFxTag(tag);
-  const body = String(text || "").trim() || "wow";
+  const body = String(text ?? "");
+  if (!body) return "";
   return `{${canonical}}${body}{/}`;
 }
 

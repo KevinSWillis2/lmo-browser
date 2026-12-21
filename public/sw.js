@@ -1,4 +1,4 @@
-const CACHE = "sh1tp0st3r-shell-v16";
+const CACHE = "sh1tp0st3r-shell-v17";
 const SHELL = [
   "/",
   "/index.html",
@@ -16,6 +16,7 @@ const SHELL = [
   "/js/hosts.js",
   "/js/blocked-nav.js",
   "/js/composer-tools.js",
+  "/js/suno-player.js",
   "/js/audio-unlock.js",
   "/js/browse-nav.js",
   "/manifest.json",

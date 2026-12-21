@@ -21,7 +21,8 @@ import {
   encryptSecret,
   renderSecretHtml,
 } from "./secret-message.js";
-import { bindMasher, superUpvoteCss } from "./super-upvote.js";
+import { bindMasher, fetchSharedSuperUpvotes, superUpvoteCss } from "./super-upvote.js";
+import { looksLikeSunoUrl, renderSunoPlayerHtml, sunoPlayerCss } from "./suno-player.js";
 import {
   matchVoiceRule,
   mergedVoiceRules,
@@ -384,6 +385,16 @@ function renderEmbedPreview(info, url) {
   if (!info || !info.ok) {
     return `<p class="muted">Could not expand this link.</p>`;
   }
+  if (info.provider === "suno" || looksLikeSunoUrl(url)) {
+    return renderSunoPlayerHtml(
+      {
+        ...info,
+        embedUrl: info.embedUrl || "",
+        imageUrl: info.imageUrl || "",
+      },
+      url
+    );
+  }
   if (info.provider === "drive-audio" || info.provider === "audio") {
     return `<div class="drive-player">${driveBadgeHtml()}<strong>${escapeHtml(info.filename || info.title || "Audio")}</strong>
       <audio controls playsinline preload="metadata" src="${escapeAttr(info.streamUrl || info.embedUrl)}"></audio>
@@ -532,7 +543,7 @@ function renderTools() {
     </div>
     <div class="toolblock">
       <h2>Embed tester</h2>
-      <p class="muted">Paste a BitChute, Rumble, Facebook, Instagram, YouTube, Google Drive audio/video/GIF/image, or direct media URL.</p>
+      <p class="muted">Paste a BitChute, Rumble, Facebook, Instagram, YouTube, Suno, Google Drive audio/video/GIF/image, or direct media URL.</p>
       <div class="row">
         <input id="embed-input" type="url" placeholder="https://rumble.com/v...">
         <button type="button" class="primary" id="embed-run">Preview</button>
@@ -575,7 +586,7 @@ function renderTools() {
     </div>
     <div class="toolblock">
       <h2>Chat FX composer</h2>
-      <p class="muted">Wrap Disqus text in tags like {boom}wow{/}. Tap the preview to replay the animation, then copy and paste into a comment.</p>
+      <p class="muted">Wrap Disqus text in tags like {boom}Absolute cinema{/}. Select text in a comment, or type the phrase in the LMO popover. Tap the preview to replay the animation.</p>
       <textarea id="fx-input" rows="3" placeholder="Type a shitpost...">{boom}Absolute cinema{/}</textarea>
       <div class="fx-buttons" id="fx-buttons">
         ${["boom", "throb", "melt", "flip", "shake", "rainbow", "confetti", "spoiler"]
@@ -599,9 +610,11 @@ function renderTools() {
       <p class="muted" id="voice-match-result">No name tested yet.</p>
       <div class="sound-grid" id="sound-grid"></div>
       <h2>Super Upvote Masher</h2>
-      <p class="muted">Mash this arcade upvote. The first Disqus tap still votes for real; later taps keep the upvote and fire combo FX.</p>
+      <p class="muted">Mash this arcade upvote. The first Disqus tap still votes for real; later taps keep the upvote and fire combo FX. Shared totals sync for every Sh1tP0$t3r user.</p>
       <button type="button" class="s1p-super-masher" id="super-masher">▲ SUPER UPVOTE</button>
       <p class="muted" id="super-masher-label">Combo 0 · tap to start the arcade.</p>
+      <p class="muted" id="super-shared-total">Shared Super Upvotes: loading…</p>
+      <div class="list" id="super-leaderboard"></div>
       <h2>Voice rules</h2>
       <div id="voice-rules"></div>
       <label class="muted">Add a person</label>
@@ -770,10 +783,12 @@ function wireChatFxTools() {
     if (hasSelection) {
       const tagged = wrapChatFx(input.value.slice(start, end), button.dataset.fx);
       input.value = input.value.slice(0, start) + tagged + input.value.slice(end);
-    } else {
-      const current = input.value.trim() || "wow";
-      const inner = current.replace(/^\{[a-z]+\}([\s\S]*)\{\/[a-z]*\}$/i, "$1");
+      const caret = start + tagged.length;
+      input.setSelectionRange?.(caret, caret);
+    } else if (input.value.trim()) {
+      const inner = input.value.replace(/^\{[a-z]+\}([\s\S]*)\{\/[a-z]*\}$/i, "$1");
       input.value = wrapChatFx(inner, button.dataset.fx);
+      input.setSelectionRange?.(input.value.length, input.value.length);
     }
     refresh();
   };
@@ -796,6 +811,33 @@ function clipButtons(rule) {
   return [...ups, ...downs].join("");
 }
 
+async function refreshSharedSuperBoard() {
+  const totalNode = document.getElementById("super-shared-total");
+  const board = document.getElementById("super-leaderboard");
+  if (!totalNode && !board) return;
+  try {
+    const snapshot = await fetchSharedSuperUpvotes();
+    if (totalNode) {
+      totalNode.textContent = snapshot?.ok
+        ? `Shared Super Upvotes: ${snapshot.total || 0} · ${snapshot.backend === "upstash" ? "Upstash Redis" : "local memory"}`
+        : "Shared Super Upvotes unavailable";
+    }
+    if (board) {
+      const rows = snapshot?.leaderboard || [];
+      board.innerHTML = rows.length
+        ? rows
+            .map(
+              (entry) =>
+                `<div class="card"><strong>${escapeHtml(entry.name)}</strong><div class="muted">${Number(entry.count) || 0} Super Upvotes</div></div>`
+            )
+            .join("")
+        : `<p class="muted">No shared Super Upvotes yet. Mash a Disqus upvote combo to start the board.</p>`;
+    }
+  } catch {
+    if (totalNode) totalNode.textContent = "Shared Super Upvotes unavailable";
+  }
+}
+
 function wireVoiceTools() {
   const rules = mergedVoiceRules(state.voiceRules);
   document.getElementById("sound-grid").innerHTML = rules.map(clipButtons).join("");
@@ -806,6 +848,7 @@ function wireVoiceTools() {
     document.head.appendChild(style);
   }
   bindMasher(document.getElementById("super-masher"), document.getElementById("super-masher-label"));
+  refreshSharedSuperBoard();
   document.getElementById("voice-rules").innerHTML = rules
     .map(
       (rule) => `
@@ -1670,7 +1713,7 @@ els.reload.onclick = () => {
 };
 els.pin.onclick = pinCurrent;
 els.upload.onclick = openUploadSheet;
-els.media.onclick = openUploadSheet;
+if (els.media) els.media.onclick = openUploadSheet;
 els.mode.onclick = () => {
   nav.mode = nav.mode === "reader" ? "live" : "reader";
   state.readerPreferred = nav.mode === "reader";
@@ -1678,9 +1721,9 @@ els.mode.onclick = () => {
   navigate(nav.current, { push: false });
 };
 els.newest.onclick = jumpNewest;
-els.memes.onclick = openMemeDrawer;
+if (els.memes) els.memes.onclick = openMemeDrawer;
 els.secret.onclick = () => openSecretSheet();
-els.secretFab.onclick = () => openSecretSheet();
+if (els.secretFab) els.secretFab.onclick = () => openSecretSheet();
 
 els.tabs.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-tab]");
@@ -1769,6 +1812,13 @@ window.addEventListener("message", (event) => {
     maybeBounceDisqusLogin(url, hash, data);
   }
 });
+
+if (!document.getElementById("s1p-suno-style")) {
+  const sunoStyle = document.createElement("style");
+  sunoStyle.id = "s1p-suno-style";
+  sunoStyle.textContent = sunoPlayerCss();
+  document.head.appendChild(sunoStyle);
+}
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});

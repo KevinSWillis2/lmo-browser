@@ -14,6 +14,8 @@ import { isDisqusLoginUrl, shouldBounceDisqusLogin } from "./lib/disqus-auth.js"
 import { inspectDriveFile, streamDriveMedia } from "./lib/drive.js";
 import { resolveEmbed } from "./lib/embeds.js";
 import { proxyRequest } from "./lib/proxy.js";
+import { getSuperUpvotes, recordSuperUpvote, superUpvoteBackend } from "./lib/super-upvotes.js";
+import { streamSunoMedia } from "./lib/suno.js";
 import {
   fetchDisqusLatest,
   fetchLmoPosts,
@@ -58,7 +60,10 @@ app.get("/health", (_req, res) => {
       "twitter.com",
       "instagram.com",
       "facebook.com",
+      "suno.com",
+      "suno.ai",
     ],
+    superUpvotes: superUpvoteBackend(),
   });
 });
 
@@ -100,6 +105,60 @@ app.get("/api/drive-media", async (req, res) => {
 app.head("/api/drive-media", async (req, res) => {
   try {
     await streamDriveMedia(req, res, String(req.query.id || ""));
+  } catch (error) {
+    if (!res.headersSent) res.status(error.status || 502).end();
+  }
+});
+
+function readJsonBody(req) {
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body) && !ArrayBuffer.isView(req.body)) {
+    return req.body;
+  }
+  const raw = req.rawBody
+    ? req.rawBody.toString("utf8")
+    : Buffer.isBuffer(req.body)
+      ? req.body.toString("utf8")
+      : String(req.body || "");
+  if (!raw.trim()) return {};
+  return JSON.parse(raw);
+}
+
+app.get("/api/super-upvotes", async (req, res) => {
+  try {
+    const snapshot = await getSuperUpvotes({
+      commentId: String(req.query.commentId || ""),
+      author: String(req.query.author || ""),
+    });
+    res.json(snapshot);
+  } catch (error) {
+    res.status(error.status || 502).json({ ok: false, error: error.message || "Could not load Super Upvotes" });
+  }
+});
+
+app.post("/api/super-upvotes", async (req, res) => {
+  try {
+    const body = readJsonBody(req);
+    const snapshot = await recordSuperUpvote(body);
+    res.json(snapshot);
+  } catch (error) {
+    const status = error instanceof SyntaxError ? 400 : error.status || 502;
+    res.status(status).json({ ok: false, error: error.message || "Could not record Super Upvote" });
+  }
+});
+
+app.get("/api/suno-media", async (req, res) => {
+  try {
+    await streamSunoMedia(req, res, String(req.query.id || ""));
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(error.status || 502).json({ ok: false, error: error.message || "Suno stream failed" });
+    }
+  }
+});
+
+app.head("/api/suno-media", async (req, res) => {
+  try {
+    await streamSunoMedia(req, res, String(req.query.id || ""));
   } catch (error) {
     if (!res.headersSent) res.status(error.status || 502).end();
   }
@@ -247,6 +306,11 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;");
 }
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Sh1tP0$t3r listening on http://127.0.0.1:${PORT}`);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Sh1tP0$t3r listening on http://127.0.0.1:${PORT}`);
+  });
+}
+
+export { app };

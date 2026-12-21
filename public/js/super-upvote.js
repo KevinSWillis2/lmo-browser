@@ -37,15 +37,35 @@ export function superUpvoteCss() {
     .s1p-super-masher.s1p-heat-orange { background: #c2410c !important; color: #ffedd5 !important; }
     .s1p-super-masher.s1p-heat-red { background: #b91c1c !important; color: #fee2e2 !important; }
     .s1p-super-masher.s1p-heat-rainbow { background: linear-gradient(90deg, #ef4444, #facc15, #22c55e, #38bdf8, #e879f9) !important; color: #111827 !important; }
+    .s1p-super-shared { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #14532d; color: #bbf7d0; font: 800 10px/1.4 -apple-system, sans-serif; }
     @keyframes s1p-super-float { 0% { transform: translate(-50%, 0) scale(.6); opacity: 0; } 20% { opacity: 1; transform: translate(-50%, -8px) scale(1.15); } 100% { transform: translate(-50%, -46px) scale(1); opacity: 0; } }
     @keyframes s1p-super-confetti { 0% { transform: translate(0,0) rotate(0); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) rotate(240deg); opacity: 0; } }
     @keyframes s1p-super-rainbow { 0% { color: #ef4444; } 25% { color: #facc15; } 50% { color: #22c55e; } 75% { color: #38bdf8; } 100% { color: #e879f9; } }
   `;
 }
 
+function commentRoot(button) {
+  return button?.closest?.(".post, .comment, [data-role='post'], article, [data-testid='post'], [data-s1p-masher]") || null;
+}
+
 function commentKey(button) {
-  const root = button.closest?.(".post, .comment, [data-role='post'], article, [data-testid='post'], [data-s1p-masher]");
+  const root = commentRoot(button);
   return root?.getAttribute("data-id") || root?.id || root?.getAttribute("data-s1p-masher") || button;
+}
+
+export function commentIdFromButton(button) {
+  const root = commentRoot(button);
+  return String(root?.getAttribute("data-id") || root?.id || root?.getAttribute("data-s1p-masher") || "").trim();
+}
+
+export function authorFromButton(button) {
+  const root = commentRoot(button);
+  if (!root) return "";
+  const author =
+    root.querySelector?.("[data-username], .author a, .post-header .author, .username, [class*='author']") || null;
+  return String(author?.getAttribute?.("data-username") || author?.textContent || "")
+    .trim()
+    .replace(/\s+/g, " ");
 }
 
 export function getCombo(button) {
@@ -171,6 +191,10 @@ export function handleDisqusUpvote(event, vote) {
   setCombo(button, next);
   fireSuperUpvote(button, next);
   placeReset(button);
+  recordSharedSuperUpvote({
+    commentId: commentIdFromButton(button),
+    author: authorFromButton(button),
+  }).catch(() => {});
   return true;
 }
 
@@ -207,5 +231,60 @@ export function bindMasher(button, labelNode) {
     setCombo(button, next);
     fireSuperUpvote(button, next);
     if (labelNode) labelNode.textContent = `${scoreLabel(next)} · combo ${next} · ${heatTier(next)}`;
+    recordSharedSuperUpvote({ commentId: "tools-masher", author: "Tools masher" }).catch(() => {});
   });
+}
+
+export async function fetchSharedSuperUpvotes(query = {}) {
+  const params = new URLSearchParams();
+  if (query.commentId) params.set("commentId", query.commentId);
+  if (query.author) params.set("author", query.author);
+  const suffix = params.toString() ? `?${params}` : "";
+  const response = await fetch(`/api/super-upvotes${suffix}`);
+  return response.json();
+}
+
+export async function recordSharedSuperUpvote(payload = {}) {
+  const response = await fetch("/api/super-upvotes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      commentId: payload.commentId || "",
+      author: payload.author || "",
+      amount: payload.amount || 1,
+    }),
+  });
+  const data = await response.json();
+  if (data?.ok) applySharedSuperCounts(document, data);
+  return data;
+}
+
+export function applySharedSuperCounts(root = document, snapshot = {}) {
+  const scope = root && root.querySelectorAll ? root : document;
+  const comments = snapshot.comments || {};
+  const posts = scope.querySelectorAll?.(".post, .comment, [data-role='post'], article, [data-testid='post']") || [];
+  posts.forEach((post) => {
+    const id = String(post.getAttribute("data-id") || post.id || "").trim();
+    if (!id || comments[id] == null) return;
+    let badge = post.querySelector(".s1p-super-shared");
+    if (!badge) {
+      badge = post.ownerDocument.createElement("span");
+      badge.className = "s1p-super-shared";
+      const host = post.querySelector(".vote, .voting, [class*='vote'], .post-footer, footer") || post;
+      host.appendChild(badge);
+    }
+    badge.textContent = `▲ ${comments[id]}`;
+    badge.title = "Shared Super Upvotes";
+  });
+  return comments;
+}
+
+export async function syncSharedSuperUpvotes(root = document) {
+  try {
+    const snapshot = await fetchSharedSuperUpvotes();
+    if (snapshot?.ok) applySharedSuperCounts(root, snapshot);
+    return snapshot;
+  } catch {
+    return { ok: false };
+  }
 }

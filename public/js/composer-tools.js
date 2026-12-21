@@ -34,6 +34,7 @@ export function resetComposerRegistry() {
   composerSeq = 0;
   composers.clear();
   activeComposerId = "";
+  resetCapturedComposerSelection();
 }
 
 function inputEvent(node) {
@@ -141,30 +142,171 @@ function replaceEditableText(node, text) {
   return false;
 }
 
-export function wrapComposerSelection(node, tag) {
-  if (!node) return false;
-  if (node.isContentEditable || node.getAttribute?.("contenteditable")) {
-    const selected = String(node.ownerDocument?.getSelection?.()?.toString?.() || "").trim();
-    const current = composerText(node);
-    const inner = selected || current.trim() || "wow";
-    if (selected && current.includes(selected)) {
-      return setComposerText(node, current.replace(selected, wrapChatFx(selected, tag)));
+const capturedSelections = new WeakMap();
+let lastCapturedSelection = null;
+
+function isEditableNode(node) {
+  return Boolean(node && (node.isContentEditable || node.getAttribute?.("contenteditable")));
+}
+
+function offsetWithin(root, target, targetOffset) {
+  if (!root || !target) return 0;
+  const doc = root.ownerDocument;
+  if (!doc?.createTreeWalker) {
+    const text = composerText(root);
+    const selected = String(root.ownerDocument?.getSelection?.()?.toString?.() || "");
+    const index = selected ? text.indexOf(selected) : text.length;
+    return index < 0 ? text.length : index + (target === root ? 0 : selected.length);
+  }
+  const showText = doc.defaultView?.NodeFilter?.SHOW_TEXT || 4;
+  const walker = doc.createTreeWalker(root, showText);
+  let offset = 0;
+  while (walker.nextNode()) {
+    const current = walker.currentNode;
+    if (current === target) return offset + Math.max(0, targetOffset || 0);
+    offset += current.nodeValue?.length || 0;
+  }
+  if (target === root) {
+    return Math.min(composerText(root).length, Math.max(0, targetOffset || 0));
+  }
+  return offset;
+}
+
+export function readComposerSelection(node) {
+  if (!node) return { start: 0, end: 0, text: "", caret: 0 };
+  if (!isEditableNode(node)) {
+    const start = node.selectionStart ?? 0;
+    const end = node.selectionEnd ?? start;
+    const value = node.value || "";
+    return { start, end, text: value.slice(start, end), caret: end };
+  }
+  const doc = node.ownerDocument;
+  const sel = doc?.getSelection?.();
+  if (!sel || sel.rangeCount < 1) {
+    const length = composerText(node).length;
+    return { start: length, end: length, text: "", caret: length };
+  }
+  const range = sel.getRangeAt(0);
+  if (!node.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== node) {
+    const length = composerText(node).length;
+    return { start: length, end: length, text: "", caret: length };
+  }
+  const start = offsetWithin(node, range.startContainer, range.startOffset);
+  const end = offsetWithin(node, range.endContainer, range.endOffset);
+  const from = Math.min(start, end);
+  const to = Math.max(start, end);
+  return { start: from, end: to, text: composerText(node).slice(from, to), caret: to };
+}
+
+export function captureComposerSelection(node) {
+  if (!node) return lastCapturedSelection;
+  const snapshot = { node, ...readComposerSelection(node) };
+  capturedSelections.set(node, snapshot);
+  lastCapturedSelection = snapshot;
+  return snapshot;
+}
+
+export function getCapturedComposerSelection(node) {
+  if (node && capturedSelections.has(node)) return capturedSelections.get(node);
+  if (lastCapturedSelection && (!node || lastCapturedSelection.node === node)) return lastCapturedSelection;
+  return node ? readComposerSelection(node) : null;
+}
+
+export function resetCapturedComposerSelection() {
+  lastCapturedSelection = null;
+}
+
+function placeCaretAtOffset(node, caret) {
+  const target = Math.max(0, caret || 0);
+  if (!isEditableNode(node)) {
+    try {
+      node.setSelectionRange?.(target, target);
+    } catch {
+      /* some inputs reject selection */
     }
-    return setComposerText(node, wrapChatFx(inner, tag));
+    return;
   }
-  const start = node.selectionStart ?? 0;
-  const end = node.selectionEnd ?? node.value.length;
+  const doc = node.ownerDocument;
+  const sel = doc.getSelection?.();
+  if (!sel || !doc.createRange) return;
+  const showText = doc.defaultView?.NodeFilter?.SHOW_TEXT || 4;
+  const walker = doc.createTreeWalker(node, showText);
+  let remaining = target;
+  let last = null;
+  while (walker.nextNode()) {
+    last = walker.currentNode;
+    const length = last.nodeValue?.length || 0;
+    if (remaining <= length) {
+      const range = doc.createRange();
+      range.setStart(last, remaining);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return;
+    }
+    remaining -= length;
+  }
+  const range = doc.createRange();
+  if (last) range.setStart(last, last.nodeValue?.length || 0);
+  else {
+    range.selectNodeContents(node);
+    range.collapse(false);
+  }
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function replaceComposerRange(node, start, end, insertion) {
+  const tagged = String(insertion || "");
+  if (!node || !tagged) return false;
+  const from = Math.max(0, start || 0);
+  const to = Math.max(from, end || from);
+  try {
+    node.focus?.();
+  } catch {
+    /* keep going */
+  }
+  if (isEditableNode(node)) {
+    const current = composerText(node);
+    const next = `${current.slice(0, from)}${tagged}${current.slice(to)}`;
+    node.textContent = next;
+    node.dispatchEvent(inputEvent(node));
+    const caret = from + tagged.length;
+    placeCaretAtOffset(node, caret);
+    captureComposerSelection(node);
+    return true;
+  }
   const value = node.value || "";
-  const selected = value.slice(start, end);
-  const inner = selected || value.trim() || "wow";
-  const tagged = wrapChatFx(inner, tag);
-  if (selected) {
-    node.value = `${value.slice(0, start)}${tagged}${value.slice(end)}`;
-  } else {
-    node.value = tagged;
-  }
+  node.value = `${value.slice(0, from)}${tagged}${value.slice(to)}`;
+  const caret = from + tagged.length;
+  placeCaretAtOffset(node, caret);
   node.dispatchEvent(new Event("input", { bubbles: true }));
+  captureComposerSelection(node);
   return true;
+}
+
+export function wrapComposerSelection(node, tag, snapshot) {
+  if (!node) return { ok: false, reason: "missing-editor" };
+  const live = readComposerSelection(node);
+  const captured = snapshot || (live.text ? live : getCapturedComposerSelection(node));
+  const selected = String(captured?.text || "");
+  if (!selected) return { ok: false, reason: "needs-text", tag };
+  const tagged = wrapChatFx(selected, tag);
+  const ok = replaceComposerRange(node, captured.start ?? 0, captured.end ?? selected.length, tagged);
+  return { ok, reason: ok ? "" : "insert-failed", tagged, caret: (captured.start ?? 0) + tagged.length };
+}
+
+export function insertWrappedChatFx(node, tag, text, snapshot) {
+  if (!node) return { ok: false, reason: "missing-editor" };
+  const body = String(text ?? "");
+  if (!body.trim()) return { ok: false, reason: "empty-text" };
+  const tagged = wrapChatFx(body, tag);
+  const captured = snapshot || getCapturedComposerSelection(node) || readComposerSelection(node);
+  const start = captured?.text ? captured.start : captured?.caret ?? composerText(node).length;
+  const end = captured?.text ? captured.end : start;
+  const ok = replaceComposerRange(node, start, end, tagged);
+  return { ok, tagged, caret: start + tagged.length };
 }
 
 function editorFromRoot(root) {
@@ -253,6 +395,8 @@ export function findComposerEditors(root = document) {
 }
 
 function keepComposerFocus(event) {
+  const target = event.target;
+  if (target?.closest?.("input, textarea, [data-s1p-fx-insert]")) return;
   event.preventDefault();
   event.stopPropagation();
 }
@@ -265,12 +409,16 @@ function closePanels(doc) {
 }
 
 function placePanel(panel, anchor) {
+  const view = anchor.ownerDocument.defaultView;
   const rect = anchor.getBoundingClientRect();
-  const width = Math.min(280, Math.max(220, (anchor.ownerDocument.defaultView?.innerWidth || 320) - 16));
+  const width = Math.min(280, Math.max(220, (view?.innerWidth || 320) - 16));
+  const viewportHeight = view?.innerHeight || 480;
   panel.style.width = `${width}px`;
+  panel.style.maxHeight = `${Math.max(220, viewportHeight - 24)}px`;
+  panel.style.overflow = "auto";
   const top = Math.max(8, rect.top - 8);
-  panel.style.left = `${Math.max(8, Math.min(rect.left, (anchor.ownerDocument.defaultView?.innerWidth || 320) - width - 8))}px`;
-  panel.style.bottom = `${Math.max(8, (anchor.ownerDocument.defaultView?.innerHeight || 480) - top)}px`;
+  panel.style.left = `${Math.max(8, Math.min(rect.left, (view?.innerWidth || 320) - width - 8))}px`;
+  panel.style.bottom = `${Math.max(8, viewportHeight - top)}px`;
 }
 
 function panelHtml() {
@@ -282,7 +430,28 @@ function panelHtml() {
     </div>
     <button type="button" data-s1p-action="secret">Secret Message</button>
     <button type="button" data-s1p-action="meme">Meme / snippet</button>
+    <div class="s1p-lmo-fx-prompt hidden" data-s1p-fx-prompt hidden>
+      <label class="s1p-lmo-fx-label" data-s1p-fx-label>Text for effect…</label>
+      <input type="text" data-s1p-fx-input maxlength="280" placeholder="Text for Melt…">
+      <button type="button" data-s1p-fx-insert>Insert</button>
+    </div>
   `;
+}
+
+function showFxPrompt(panel, tag) {
+  const prompt = panel.querySelector("[data-s1p-fx-prompt]");
+  if (!prompt) return;
+  prompt.hidden = false;
+  prompt.classList.remove("hidden");
+  prompt.dataset.fx = tag;
+  const label = prompt.querySelector("[data-s1p-fx-label]");
+  const input = prompt.querySelector("[data-s1p-fx-input]");
+  if (label) label.textContent = `Text for ${tag[0].toUpperCase()}${tag.slice(1)}…`;
+  if (input) {
+    input.placeholder = `Text for ${tag[0].toUpperCase()}${tag.slice(1)}…`;
+    input.value = "";
+    setTimeout(() => input.focus(), 0);
+  }
 }
 
 export function applyComposerAction(composerId, action, payload = {}, helpers = {}) {
@@ -291,7 +460,15 @@ export function applyComposerAction(composerId, action, payload = {}, helpers = 
   if (!editor) return { ok: false, reason: "missing-editor" };
   rememberActiveComposer(editor);
   if (action === "insert") return { ok: insertComposerText(editor, payload.text || ""), composerId: composer.id };
-  if (action === "fx") return { ok: wrapComposerSelection(editor, payload.tag || "boom"), composerId: composer.id };
+  if (action === "fx") {
+    const tag = payload.tag || "boom";
+    if (payload.text) {
+      const inserted = insertWrappedChatFx(editor, tag, payload.text, payload.selection);
+      return { ...inserted, composerId: composer.id };
+    }
+    const wrapped = wrapComposerSelection(editor, tag, payload.selection);
+    return { ...wrapped, composerId: composer.id };
+  }
   if (action === "secret") {
     if (typeof helpers.encrypt === "function") {
       return Promise.resolve(helpers.encrypt(composerText(editor), payload.passphrase || "")).then((block) => {
@@ -318,18 +495,47 @@ function openPanel(button, composerId, handlers) {
   panel.addEventListener("pointerdown", keepComposerFocus);
   panel.addEventListener("mousedown", keepComposerFocus);
   panel.addEventListener("click", (event) => {
+    const insertBtn = event.target.closest?.("[data-s1p-fx-insert]");
+    if (insertBtn) {
+      event.preventDefault();
+      event.stopPropagation();
+      const prompt = panel.querySelector("[data-s1p-fx-prompt]");
+      const input = panel.querySelector("[data-s1p-fx-input]");
+      const tag = prompt?.dataset.fx || "melt";
+      const text = String(input?.value || "");
+      const result = applyComposerAction(composerId, "fx", { tag, text });
+      handlers.onAction?.({ action: "fx", composerId, tag, text, result });
+      if (result.ok) closePanels(doc);
+      return;
+    }
     const actionBtn = event.target.closest?.("[data-s1p-action]");
     if (!actionBtn) return;
     event.preventDefault();
     event.stopPropagation();
     const action = actionBtn.dataset.s1pAction;
     if (action === "fx") {
-      applyComposerAction(composerId, "fx", { tag: actionBtn.dataset.fx });
-      handlers.onAction?.({ action, composerId, tag: actionBtn.dataset.fx });
+      const tag = actionBtn.dataset.fx;
+      const composer = getComposerById(composerId);
+      const selection = getCapturedComposerSelection(composer?.editor);
+      if (selection?.text) {
+        const result = applyComposerAction(composerId, "fx", { tag, selection });
+        handlers.onAction?.({ action, composerId, tag, result });
+        if (result.ok) closePanels(doc);
+        return;
+      }
+      showFxPrompt(panel, tag);
+      handlers.onAction?.({ action, composerId, tag, needsText: true });
       return;
     }
     handlers.onAction?.({ action, composerId });
     if (action !== "drive" && action !== "meme") closePanels(doc);
+  });
+  panel.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const input = event.target.closest?.("[data-s1p-fx-input]");
+    if (!input) return;
+    event.preventDefault();
+    panel.querySelector("[data-s1p-fx-insert]")?.click();
   });
   doc.body.appendChild(panel);
   placePanel(panel, button);
@@ -358,12 +564,17 @@ export function injectLmoButton(root, handlers = {}) {
   button.setAttribute("aria-label", "Open LMO comment tools");
   button.setAttribute("aria-expanded", "false");
   button.dataset.s1pComposerId = composerId;
-  button.addEventListener("pointerdown", keepComposerFocus);
-  button.addEventListener("mousedown", keepComposerFocus);
+  const captureThenKeep = (event) => {
+    captureComposerSelection(editor);
+    keepComposerFocus(event);
+  };
+  button.addEventListener("pointerdown", captureThenKeep);
+  button.addEventListener("mousedown", captureThenKeep);
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     rememberActiveComposer(editor);
+    captureComposerSelection(editor);
     openPanel(button, composerId, handlers);
   });
 
@@ -380,8 +591,16 @@ export function scanComposerTools(root = document, handlers = {}) {
     if (button) buttons.push(button);
     if (!editor.__s1pComposerFocusBound) {
       editor.__s1pComposerFocusBound = true;
+      editor.addEventListener("keyup", () => captureComposerSelection(editor));
+      editor.addEventListener("mouseup", () => captureComposerSelection(editor));
+      editor.addEventListener("select", () => captureComposerSelection(editor));
+      editor.ownerDocument?.addEventListener?.("selectionchange", () => {
+        const active = editor.ownerDocument.activeElement;
+        if (active === editor || editor.contains?.(active)) captureComposerSelection(editor);
+      });
       editor.addEventListener("focus", () => {
         rememberActiveComposer(editor);
+        captureComposerSelection(editor);
         const root = findComposerRoot(editor) || editor.parentElement;
         const button = root?.querySelector?.(".s1p-lmo-btn");
         if (button) placeButton(button, root);
@@ -443,5 +662,22 @@ export function composerToolsCss() {
     }
     .s1p-lmo-fx { display: flex; flex-wrap: wrap; gap: 6px; }
     .s1p-lmo-fx button { min-height: 34px; padding: 0 8px; font-size: 12px; }
+    .s1p-lmo-fx-prompt { display: grid; gap: 6px; }
+    .s1p-lmo-fx-prompt.hidden, .s1p-lmo-fx-prompt[hidden] { display: none !important; }
+    .s1p-lmo-fx-label { color: #93a08a; font: 700 12px/1.2 -apple-system, sans-serif; }
+    .s1p-lmo-fx-prompt input {
+      min-height: 40px;
+      border: 1px solid #2a3144;
+      border-radius: 10px;
+      background: #0b0e16;
+      color: #eef2e8;
+      padding: 0 10px;
+    }
+    .s1p-lmo-fx-prompt button {
+      background: #b6ff3b;
+      color: #08100a;
+      text-align: center;
+      font-weight: 800;
+    }
   `;
 }
