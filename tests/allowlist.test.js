@@ -105,7 +105,11 @@ test("builds embed targets", () => {
   const sunoShort = classifyMedia("https://suno.com/s/KOsjD3sC38V5UA23");
   assert.equal(sunoShort.provider, "suno");
   assert.equal(sunoShort.shortId, "KOsjD3sC38V5UA23");
+
+  const tweet = classifyMedia("https://x.com/LastMovieOutpost/status/20");
+  assert.equal(tweet.provider, "twitter");
 });
+
 
 test("extracts Drive folder and file ids", () => {
   assert.equal(

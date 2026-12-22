@@ -73,7 +73,7 @@ export const DEFAULT_VOICE_RULES = [
   {
     id: "dc",
     label: "DC / Dank Cthulhu",
-    aliases: ["dc", "dank cthulhu", "dank cthulu", "banned as dc"],
+    aliases: ["dc", "d.c.", "dank cthulhu", "dank cthulu", "dankcthulhu", "banned as dc", "banned as dank cthulhu"],
     upvote: {
       clips: ["/sounds/dc-up.mp3"],
       speech: ["Thanks, but your praise is meaningless."],
@@ -137,7 +137,19 @@ export function mergedVoiceRules(customRules = []) {
 
 export function matchVoiceRule(name, customRules = []) {
   const rules = mergedVoiceRules(customRules);
-  return rules.find((rule) => (rule.aliases || []).some((alias) => aliasMatches(name, alias))) || null;
+  let best = null;
+  let bestLen = -1;
+  for (const rule of rules) {
+    for (const alias of rule.aliases || []) {
+      if (!aliasMatches(name, alias)) continue;
+      const len = normalizeName(alias).length;
+      if (len > bestLen) {
+        best = rule;
+        bestLen = len;
+      }
+    }
+  }
+  return best;
 }
 
 const playState = {
@@ -222,7 +234,9 @@ export function findCommentRoot(node) {
 export function authorNameFromComment(root) {
   if (!root) return "";
   const author =
-    root.querySelector?.("[data-username], .author a, .post-author .author, .username, [class*='author']") || null;
+    root.querySelector?.(
+      ":scope > .post-header [data-username], :scope > header [data-username], [data-username], .post-header .author a, .author a, .author, .username"
+    ) || null;
   if (!author) return "";
   return (author.getAttribute("data-username") || author.textContent || "").trim().replace(/\s+/g, " ");
 }

@@ -24,6 +24,7 @@ export function normalizeAccount(input = {}) {
     nickname,
     username,
     password,
+    autoLogin: Boolean(input.autoLogin),
     updatedAt: Number(input.updatedAt) || Date.now(),
   };
 }
@@ -116,7 +117,7 @@ function isFillableInput(node) {
 }
 
 export function findLoginFields(root = globalThis.document) {
-  if (!root?.querySelector) return { username: null, password: null, form: null, captcha: false };
+  if (!root?.querySelector) return { username: null, password: null, form: null, captcha: false, twoFactor: false };
   const usernameCandidates = [
     root.querySelector('input[name="username"]'),
     root.querySelector("#username"),
@@ -134,7 +135,12 @@ export function findLoginFields(root = globalThis.document) {
   const captcha = Boolean(
     root.querySelector(".g-recaptcha, iframe[src*='recaptcha'], textarea[name='g-recaptcha-response'], #error-message")
   );
-  return { username, password, form, captcha };
+  const twoFactor = Boolean(
+    root.querySelector(
+      "input[name='code'], input[name='otp'], input[name='totp'], input[autocomplete='one-time-code'], input[inputmode='numeric'][maxlength='6']"
+    )
+  );
+  return { username, password, form, captcha, twoFactor };
 }
 
 export function fireFieldEvents(field) {
@@ -171,7 +177,7 @@ export function fillLoginForm(root, { username, password } = {}, { submit = fals
   }
   const captcha = fields.captcha;
   let submitted = false;
-  if (submit && !captcha && fields.form) {
+  if (submit && !captcha && !fields.twoFactor && fields.form) {
     if (typeof fields.form.requestSubmit === "function") fields.form.requestSubmit();
     else fields.form.submit();
     submitted = true;
@@ -179,6 +185,7 @@ export function fillLoginForm(root, { username, password } = {}, { submit = fals
   return {
     ok: fields.username.value === userValue && fields.password.value === passValue,
     captcha,
+    twoFactor: fields.twoFactor,
     submitted,
     username: fields.username.value,
     password: fields.password.value,
@@ -194,5 +201,14 @@ export function publicAccountView(account, { showPassword = false } = {}) {
     username: account.username,
     password: maskPassword(account.password, showPassword),
     passwordMasked: !showPassword,
+    autoLogin: Boolean(account.autoLogin),
   };
+}
+
+export function setAccountAutoLogin(accounts, id, enabled) {
+  const next = (accounts || []).map((account) => ({
+    ...account,
+    autoLogin: account.id === id ? Boolean(enabled) : false,
+  }));
+  return next;
 }

@@ -23,7 +23,8 @@ test("inject patches the Window own-property postMessage, not just the prototype
 test("inject opens Disqus login from an article comments frame in a new tab", async () => {
   const inject = await readFile(new URL("../public/inject/sh1tp0st3r-inject.js", import.meta.url), "utf8");
   assert.match(inject, /shouldOpenDisqusLoginTab/);
-  assert.match(inject, /blank \|\| shouldOpenDisqusLoginTab\(absolute\) \? "open-tab"/);
+  assert.match(inject, /shouldOpenDisqusLoginTab\(absolute\)/);
+  assert.match(inject, /"open-tab"/);
   assert.equal(isDisqusLoginUrl("https://disqus.com/next/login/?forum=lastmovieoutpost"), true);
 });
 
@@ -32,6 +33,27 @@ test("inject rewrites Disqus cookie domains so lounge can persist disqusauth on 
   assert.match(inject, /installCookieDomainFix/);
   assert.match(inject, /domain=\\\.\?\(\[\^;\]\+\)/);
   assert.match(inject, /disqus-logout/);
+});
+
+test("inject keeps comment hashes and proxies protocol-relative Twitter widgets", async () => {
+  const inject = await readFile(new URL("../public/inject/sh1tp0st3r-inject.js", import.meta.url), "utf8");
+  assert.match(inject, /logical.hash \|\| location.hash/);
+  assert.match(inject, /raw.startsWith\("\/\/"\)/);
+  assert.match(inject, /proxyAsset\(absolute\)/);
+  assert.match(inject, /shouldOpenOffArticleTab/);
+  assert.match(inject, /settings.removeAds/);
+});
+
+test("notifications and login navigations stay on the proxy instead of escaping to disqus.com", async () => {
+  const inject = await readFile(new URL("../public/inject/sh1tp0st3r-inject.js", import.meta.url), "utf8");
+  assert.match(inject, /Location\.prototype\.assign/);
+  assert.match(inject, /navigation\.addEventListener\("navigate"/);
+  assert.match(inject, /proxiedNavigationTarget/);
+  assert.match(inject, /__s1pNavGuarded/);
+  assert.match(inject, /relayCommentHash/);
+  const proxy = await readFile(new URL("../lib/proxy.js", import.meta.url), "utf8");
+  assert.match(proxy, /X-CSRFToken/);
+  assert.match(proxy, /wantsAdRemoval/);
 });
 
 test("login bounce reloads the previous article so the comments embed can pick up the session", async () => {

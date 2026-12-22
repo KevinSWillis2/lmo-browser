@@ -61,8 +61,26 @@ import {
   loadAccounts,
   maskPassword,
   saveAccounts,
+  setAccountAutoLogin,
   updateAccount,
 } from "./disqus-accounts.js";
+import {
+  autoLoginAccount,
+  blockAutoLogin,
+  canAttemptAutoLogin,
+  detectLoginChallenge,
+  loadAutoLoginState,
+  recordAutoLoginAttempt,
+  resetAutoLoginState,
+  saveAutoLoginState,
+} from "./disqus-autologin.js";
+import {
+  isTwitterAppTrap,
+  proxyUrlPreservingHash,
+  readerUrlPreservingHash,
+  shouldOpenOffArticleTab,
+  twitterIntentToHttps,
+} from "./nav-url.js";
 
 const LMO_HOME = "https://lastmovieoutpost.com/";
 const DISQUS_FORUM = "https://disqus.com/home/forum/lastmovieoutpost/";
@@ -172,9 +190,14 @@ function showBlockedNotice(url, { background = false } = {}) {
 
 function proxySrc(url) {
   if (nav.mode === "reader" && isLmoUrl(url) && !isHome(url)) {
-    return `/api/reader?url=${encodeURIComponent(url)}`;
+    return readerUrlPreservingHash(url);
   }
-  return `/proxy?url=${encodeURIComponent(url)}`;
+  return proxyUrlPreservingHash(url);
+}
+
+function persistRemoveAdsCookie() {
+  const enabled = state.removeAds ? "1" : "0";
+  document.cookie = `s1p_remove_ads=${enabled}; Path=/; SameSite=Lax`;
 }
 
 function isLmoUrl(url) {
@@ -238,6 +261,12 @@ async function classify(url) {
 }
 
 async function navigate(url, { push = true, tab, reload = false } = {}) {
+  if (isTwitterAppTrap(url)) {
+    const https = twitterIntentToHttps(url);
+    if (https) return navigate(https, { push, tab, reload });
+    showBlockedNotice(url, { background: false });
+    return;
+  }
   const result = await classify(url);
   if (result.kind === "browse") {
     if (push) pushHistory(result.url);
@@ -303,6 +332,7 @@ function sendSettings() {
       voiceEnabled: state.voiceEnabled !== false,
       voiceRules: state.voiceRules || [],
       secretPassphrase: state.secretPassphrase || "",
+      removeAds: Boolean(state.removeAds),
     },
   };
   try {
@@ -462,7 +492,7 @@ async function renderDisqus() {
         ${items
           .map(
             (item) => `
-          <button type="button" data-url="${escapeAttr(stripHash(item.link))}">
+          <button type="button" data-url="${escapeAttr(item.link)}">
             <strong>${escapeHtml(item.creator || "Anon")}</strong>
             <div>${escapeHtml(item.title || "Thread")}</div>
             <div class="muted">${escapeHtml(item.description || "")}</div>
@@ -640,6 +670,7 @@ function renderTools() {
       <h2>Reading modes</h2>
       <label class="row"><input id="compact-toggle" type="checkbox" ${state.compact ? "checked" : ""}> Compact dark / shitpost mode</label>
       <label class="row"><input id="reader-toggle" type="checkbox" ${state.readerPreferred ? "checked" : ""}> Prefer LMO article + Disqus viewer</label>
+      <label class="row"><input id="remove-ads-toggle" type="checkbox" ${state.removeAds ? "checked" : ""}> Remove Ads</label>
       <div class="actions">
         <button type="button" id="jump-tools">Jump to newest</button>
         <button type="button" id="reader-now">Open reader view</button>
@@ -701,6 +732,13 @@ function renderTools() {
     state.readerPreferred = event.target.checked;
     nav.mode = state.readerPreferred ? "reader" : "live";
     persist();
+  };
+  document.getElementById("remove-ads-toggle").onchange = (event) => {
+    state.removeAds = event.target.checked;
+    persist();
+    persistRemoveAdsCookie();
+    sendSettings();
+    if (nav.current) navigate(nav.current, { push: false, reload: true });
   };
   document.getElementById("jump-tools").onclick = jumpNewest;
   document.getElementById("reader-now").onclick = () => {
@@ -1311,6 +1349,7 @@ function renderAccountManagerHtml() {
           <strong>${escapeHtml(accountLabel(account))}</strong>
           <div class="muted">${escapeHtml(account.username)}</div>
           <div class="muted">${escapeHtml(maskPassword(account.password, shown))}</div>
+          <label class="row"><input type="checkbox" data-autologin-account="${escapeAttr(account.id)}" ${account.autoLogin ? "checked" : ""}> Auto-login</label>
           <div class="actions">
             <button type="button" data-toggle-pass="${escapeAttr(account.id)}">${shown ? "Hide" : "Show"}</button>
             <button type="button" data-edit-account="${escapeAttr(account.id)}">Edit</button>
@@ -1321,7 +1360,7 @@ function renderAccountManagerHtml() {
     .join("");
   return `
     <h2>Disqus Password / Account Manager</h2>
-    <p class="muted">Saved only in this browser's localStorage. Nothing is stored on the Render server.</p>
+    <p class="muted">Saved only in this browser's localStorage. Nothing is stored on the Render server. Auto-login stays on this device and stops if Disqus asks for a CAPTCHA, 2FA, or rejects the password.</p>
     <label class="muted">Optional nickname</label>
     <input data-account-nick placeholder="Movie night">
     <label class="muted">Email or username</label>
@@ -1395,6 +1434,15 @@ function bindAccountManager(root) {
       accounts = saveAccounts(deleteAccount(accounts, button.dataset.deleteAccount));
       if (nav.tab === "tools") renderTools();
       else renderDisqus();
+    };
+  });
+  root.querySelectorAll("[data-autologin-account]").forEach((input) => {
+    input.onchange = () => {
+      accounts = saveAccounts(setAccountAutoLogin(accounts, input.dataset.autologinAccount, input.checked));
+      if (input.checked) resetAutoLoginState();
+      if (nav.tab === "tools") renderTools();
+      else renderDisqus();
+      if (input.checked) maybeAutoLoginDisqus();
     };
   });
 }
@@ -1619,6 +1667,7 @@ async function maybeBounceDisqusLogin(url, hash = "", extra = {}) {
     showActiveFrame();
     showBrowser();
     await navigate(returnUrl, { push: false, reload: true });
+    resetAutoLoginState();
     setStatus("Disqus login finished — returned to the previous page");
     return true;
   }
@@ -1626,6 +1675,7 @@ async function maybeBounceDisqusLogin(url, hash = "", extra = {}) {
   showActiveFrame();
   showBrowser();
   await navigate(returnUrl, { push: true, reload: true });
+  resetAutoLoginState();
   setStatus("Disqus login finished — returned to the previous page");
   return true;
 }
@@ -1667,21 +1717,36 @@ function onBrowserLoad(frame) {
         return;
       }
       if (url && isBrowsableUrl(url)) {
-        nav.current = url;
+        const frameHash = frame.contentWindow?.location?.hash || "";
+        nav.current = frameHash && !String(url).includes("#") ? `${url}${frameHash}` : url;
         persistActiveTab();
         updateChrome();
         renderLoginFill();
-        maybeBounceDisqusLogin(url, frame.contentWindow?.location?.hash || "", {
+        maybeBounceDisqusLogin(url, frameHash, {
           errorText: doc?.querySelector("#error-message")?.textContent || "",
           captcha: Boolean(doc?.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
+        });
+        maybeHandleAutoLoginChallenge({
+          captcha: Boolean(doc?.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
+          twoFactor: Boolean(doc?.querySelector("input[name='code'], input[name='otp'], input[autocomplete='one-time-code']")),
+          errorText: doc?.querySelector("#error-message")?.textContent || "",
         });
       } else if (url) {
         restoreSafeFrame(frame, url);
       }
     } else if (href && !href.startsWith(location.origin)) {
+      if (isBrowsableUrl(href) || isTwitterAppTrap(href)) {
+        const next = isTwitterAppTrap(href) ? twitterIntentToHttps(href) || href : href;
+        frame.src = proxySrc(next);
+        return;
+      }
       restoreSafeFrame(frame, href);
     }
   } catch {
+    if (nav.current && isBrowsableUrl(nav.current)) {
+      frame.src = proxySrc(nav.current);
+      return;
+    }
     restoreSafeFrame(frame, "An ad or external page tried to leave the allowlist.");
   }
 }
@@ -1761,6 +1826,7 @@ window.addEventListener("message", (event) => {
   }
   if (data.type === "navigate" && data.url) {
     if (isDisqusLoginUrl(data.url) && isLmoUrl(nav.current)) openInNewTab(data.url);
+    else if (shouldOpenOffArticleTab({ currentUrl: nav.current, targetUrl: data.url })) openInNewTab(data.url);
     else navigate(data.url);
   }
   if (data.type === "open-tab" && data.url) openInNewTab(data.url);
@@ -1785,7 +1851,8 @@ window.addEventListener("message", (event) => {
   }
   if (data.type === "login-filled") {
     if (data.exact === false) setStatus("Saved password did not fill cleanly — tap Fill again");
-    else setStatus(data.captcha ? "Filled saved login — complete the CAPTCHA, then tap Log In" : "Filled saved Disqus login");
+    else setStatus(data.captcha || data.twoFactor ? "Filled saved login — complete the CAPTCHA or 2FA, then tap Log In" : "Filled saved Disqus login");
+    maybeHandleAutoLoginChallenge(data);
   }
   if (data.type === "disqus-auth" || data.type === "disqus-auth-close" || data.type === "close-popup") {
     const hash = data.hash || "";
@@ -1842,8 +1909,45 @@ function patchShellPostMessage() {
   window.__s1pPostMessagePatched = true;
 }
 
+async function maybeAutoLoginDisqus() {
+  const account = autoLoginAccount(accounts);
+  const authenticated = await disqusAuthenticated();
+  const gate = canAttemptAutoLogin({ authenticated, account, state: loadAutoLoginState() });
+  if (!gate.ok) return false;
+  saveAutoLoginState(recordAutoLoginAttempt(loadAutoLoginState()));
+  const loginUrl = "https://disqus.com/next/login/?forum=lastmovieoutpost";
+  if (!isDisqusLoginUrl(nav.current)) openInNewTab(loginUrl);
+  else await navigate(loginUrl, { reload: true });
+  setTimeout(() => fillActiveLogin(account.id, { submit: true }), 900);
+  setStatus(`Auto-login started for ${accountLabel(account)}`);
+  return true;
+}
+
+function maybeHandleAutoLoginChallenge(detail = {}) {
+  const reason = detectLoginChallenge({
+    captcha: Boolean(detail.captcha),
+    twoFactor: Boolean(detail.twoFactor),
+    errorText: detail.errorText || "",
+  });
+  if (!reason) return false;
+  if (!autoLoginAccount(accounts)) return false;
+  saveAutoLoginState(blockAutoLogin(loadAutoLoginState(), reason));
+  setStatus(
+    reason === "captcha"
+      ? "Auto-login paused for CAPTCHA — finish login in this tab"
+      : reason === "2fa"
+        ? "Auto-login paused for 2FA — finish login in this tab"
+        : "Auto-login stopped after a Disqus login error"
+  );
+  return true;
+}
+
 patchShellPostMessage();
 bindAudioUnlock(document);
 persist();
+persistRemoveAdsCookie();
 setupRefresh();
 navigate(LMO_HOME, { push: true, tab: "lmo" });
+setTimeout(() => {
+  maybeAutoLoginDisqus().catch(() => {});
+}, 1200);

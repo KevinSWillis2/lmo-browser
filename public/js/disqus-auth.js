@@ -2,7 +2,9 @@ export function unwrapMaybeProxyUrl(rawUrl) {
   try {
     const url = new URL(String(rawUrl || ""), "https://lastmovieoutpost.com/");
     if (url.pathname === "/proxy" && url.searchParams.get("url")) {
-      return url.searchParams.get("url");
+      const inner = url.searchParams.get("url");
+      if (url.hash && !String(inner).includes("#")) return `${inner}${url.hash}`;
+      return inner;
     }
     return url.href;
   } catch {

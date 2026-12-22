@@ -40,6 +40,10 @@ export function parseChatFx(text) {
   return parts;
 }
 
+export function hasChatFx(text) {
+  return parseChatFx(text).some((part) => part.type === "fx");
+}
+
 export function wrapChatFx(text, tag) {
   const canonical = canonicalFxTag(tag);
   const body = String(text ?? "");
@@ -155,7 +159,7 @@ export function applyChatFx(root = document) {
     const value = node.nodeValue || "";
     if (!/\{[a-z]+\}/i.test(value) || !/\{\//.test(value)) continue;
     const parent = node.parentElement;
-    if (!parent || parent.closest("script, style, textarea, noscript, .s1p-fx, .s1p-embed")) continue;
+    if (!parent || parent.closest("script, style, textarea, noscript, .s1p-fx, .s1p-embed, [contenteditable='true'], [contenteditable='plaintext-only'], .s1p-fx-preview, .s1p-fx-preview-strip")) continue;
     const parts = parseChatFx(value);
     if (!parts.some((part) => part.type === "fx")) continue;
     const frag = doc.createDocumentFragment();

@@ -101,7 +101,7 @@ export function secretMessageCss() {
     .s1p-secret-body { color: #7c3aed; white-space: pre-wrap; word-break: break-word; }
     .s1p-secret-raw { color: #a78bfa; word-break: break-all; }
     .s1p-secret-locked { color: #c4b5fd; }
-    .s1p-secret-btn { display: inline-flex; align-items: center; margin: 6px 0; border: 0; border-radius: 999px; background: #4b1d7a; color: #f3e8ff; font: 800 11px/1 -apple-system, sans-serif; padding: 7px 10px; cursor: pointer; }
+    .s1p-secret-btn { display: none !important; }
   `;
 }
 

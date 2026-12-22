@@ -20,6 +20,7 @@ const DEFAULTS = {
   voiceEnabled: true,
   chatFxEnabled: true,
   secretPassphrase: "",
+  removeAds: false,
 };
 
 export function loadState() {

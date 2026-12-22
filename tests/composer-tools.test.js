@@ -6,9 +6,11 @@ import {
   captureComposerSelection,
   composerText,
   injectLmoButton,
+  previewChatFxHtml,
   rememberActiveComposer,
   resetComposerRegistry,
   scanComposerTools,
+  syncComposerFxStrip,
   wrapComposerSelection,
 } from "../public/js/composer-tools.js";
 
@@ -152,7 +154,32 @@ test("LMO popover asks for effect text, then inserts wrapped Chat FX", () => {
   assert.equal(editor.selectionStart, editor.value.length);
   assert.doesNotMatch(editor.value, /wow/);
   assert.ok(panelHtmlHasComposerTools(dom));
+  const strip = dom.window.document.querySelector(".s1p-fx-preview-strip");
+  assert.ok(strip);
+  assert.match(strip.innerHTML, /s1p-fx-melt/);
 });
+
+test("Chat FX picker animates options and live-previews the typed phrase", () => {
+  const dom = mount(TEXTAREA);
+  const editor = dom.window.document.querySelector("textarea.textarea");
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+  const button = injectLmoButton(editor);
+  button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  const panel = dom.window.document.querySelector(".s1p-lmo-panel");
+  const melt = panel.querySelector('[data-fx="melt"]');
+  assert.match(melt.className, /s1p-fx-melt/);
+  melt.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  const input = panel.querySelector("[data-s1p-fx-input]");
+  input.value = "melting preview";
+  input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  assert.match(panel.querySelector("[data-s1p-fx-preview]").innerHTML, /s1p-fx-melt/);
+  assert.match(panel.querySelector("[data-s1p-fx-typed-preview]").innerHTML, /melting preview/);
+  assert.match(previewChatFxHtml("slam", "boom"), /s1p-fx-boom/);
+  editor.value = "hello {rainbow}neon{/}";
+  syncComposerFxStrip(editor);
+  assert.match(dom.window.document.querySelector(".s1p-fx-preview-strip").innerHTML, /s1p-fx-rainbow/);
+});
+
 
 function panelHtmlHasComposerTools(dom) {
   const button = injectLmoButton(dom.window.document.querySelector("textarea.textarea"));

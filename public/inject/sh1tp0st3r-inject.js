@@ -16,6 +16,7 @@
     voiceEnabled: true,
     voiceRules: [],
     secretPassphrase: "",
+    removeAds: false,
   };
 
   let chatFxApi = null;
@@ -37,17 +38,36 @@
     }
   }
 
+  function unwrapProxy(href) {
+    try {
+      const url = new URL(href, location.href);
+      if (url.pathname === "/proxy" && url.searchParams.get("url")) {
+        const inner = url.searchParams.get("url");
+        if (url.hash && String(inner).indexOf("#") === -1) return inner + url.hash;
+        return inner;
+      }
+      return url.href;
+    } catch {
+      return href;
+    }
+  }
+
   function currentLogicalUrl() {
     try {
       const params = new URLSearchParams(location.search);
-      if (location.pathname === "/proxy" && params.get("url")) return params.get("url");
+      if (location.pathname === "/proxy" && params.get("url")) {
+        const inner = params.get("url");
+        if (location.hash && String(inner).indexOf("#") === -1) return inner + location.hash;
+        return inner;
+      }
     } catch {
       /* ignore */
     }
     try {
       const page = new URL(PAGE_URL);
       if (location.pathname && location.pathname !== "/proxy") {
-        return page.origin + location.pathname + location.search + location.hash;
+        const hash = location.hash || page.hash || "";
+        return page.origin + location.pathname + location.search + hash;
       }
     } catch {
       /* ignore */
@@ -57,9 +77,20 @@
 
   function restoreLogicalPath() {
     try {
-      if (location.pathname !== "/proxy") return;
+      if (location.pathname !== "/proxy") {
+        if (!location.hash) {
+          try {
+            const page = new URL(PAGE_URL);
+            if (page.hash) history.replaceState(history.state, "", location.pathname + location.search + page.hash);
+          } catch {
+            /* keep current path */
+          }
+        }
+        return;
+      }
       const logical = new URL(currentLogicalUrl());
-      const next = logical.pathname + logical.search + location.hash;
+      const hash = logical.hash || location.hash || "";
+      const next = logical.pathname + logical.search + hash;
       if (next && next !== location.pathname + location.search + location.hash) {
         history.replaceState(history.state, "", next);
       }
@@ -71,18 +102,6 @@
   function absolutize(href) {
     try {
       return new URL(href, currentLogicalUrl()).href;
-    } catch {
-      return href;
-    }
-  }
-
-  function unwrapProxy(href) {
-    try {
-      const url = new URL(href, location.href);
-      if (url.pathname === "/proxy" && url.searchParams.get("url")) {
-        return url.searchParams.get("url");
-      }
-      return url.href;
     } catch {
       return href;
     }
@@ -135,6 +154,56 @@
     }
   }
 
+  function isTwitterHost(host) {
+    return host === "t.co" || host === "www.t.co" || hostMatches(host, "x.com") || hostMatches(host, "twitter.com") || hostMatches(host, "twimg.com");
+  }
+
+  function isTwitterAppTrap(url) {
+    const raw = String(url || "").trim().toLowerCase();
+    return raw.startsWith("twitter:") || raw.startsWith("x:") || raw.startsWith("intent:");
+  }
+
+  function twitterIntentToHttps(rawUrl) {
+    const raw = String(rawUrl || "").trim();
+    const lower = raw.toLowerCase();
+    if (lower.startsWith("twitter:") || lower.startsWith("x:")) {
+      const idMatch = raw.match(/status(?:es)?\/(\d+)|[?&]id=(\d+)/i);
+      const id = idMatch ? idMatch[1] || idMatch[2] : "";
+      if (id) return "https://x.com/i/status/" + id;
+      return "https://x.com/";
+    }
+    if (lower.startsWith("intent:")) {
+      const fallback = raw.match(/S\.browser_fallback_url=([^;]+)/i);
+      if (fallback) {
+        try {
+          return decodeURIComponent(fallback[1]);
+        } catch {
+          return fallback[1];
+        }
+      }
+      const https = raw.match(/https?:\/\/[^\s;]+/i);
+      if (https) return https[0];
+    }
+    return "";
+  }
+
+  function shouldOpenOffArticleTab(url) {
+    try {
+      const target = new URL(url);
+      if (!isTwitterHost(target.hostname.toLowerCase())) return false;
+      const current = new URL(currentLogicalUrl());
+      const host = current.hostname.toLowerCase();
+      return (
+        host === "lastmovieoutpost.com" ||
+        host.endsWith(".lastmovieoutpost.com") ||
+        host === "disqus.com" ||
+        host.endsWith(".disqus.com")
+      );
+    } catch {
+      return false;
+    }
+  }
+
   function isSunoHost(host) {
     return host === "suno.com" || host.endsWith(".suno.com") || host === "suno.ai" || host.endsWith(".suno.ai") || host === "d2lwuy8qc234o3.cloudfront.net";
   }
@@ -155,13 +224,20 @@
     if (/facebook\.com|fb\.watch|instagram\.com/i.test(url)) {
       return /\/(videos|reel|reels|p|tv|watch|posts|photo|photos|share)\b|fb\.watch/i.test(url);
     }
-    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|suno\.com\/(?:song|embed|s)\/|suno\.ai\/(?:song|embed)\//i.test(
+    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|suno\.com\/(?:song|embed|s)\/|suno\.ai\/(?:song|embed)\/|(?:x|twitter)\.com\/[^/]+\/status(?:es)?\/\d+|\/i\/status\/\d+/i.test(
       url
     ) || /\.(mp4|webm|mov|mp3|m4a|gif|png|jpe?g|webp)(\?|#|$)/i.test(url);
   }
 
   function proxyAsset(url) {
-    return "/proxy?url=" + encodeURIComponent(url);
+    try {
+      const parsed = new URL(url, currentLogicalUrl());
+      const hash = parsed.hash || "";
+      parsed.hash = "";
+      return "/proxy?url=" + encodeURIComponent(parsed.href) + hash;
+    } catch {
+      return "/proxy?url=" + encodeURIComponent(url);
+    }
   }
 
   function shouldProxyAsset(url) {
@@ -190,7 +266,10 @@
 
   function proxiedAsset(url) {
     const raw = String(url || "").trim();
-    if (!raw || raw.startsWith("/") || raw.startsWith("blob:") || raw.startsWith("data:")) {
+    if (!raw || raw.startsWith("blob:") || raw.startsWith("data:")) {
+      return url;
+    }
+    if (raw.startsWith("/") && !raw.startsWith("//")) {
       return url;
     }
     if (!shouldProxyAsset(raw)) return url;
@@ -265,7 +344,7 @@
         return;
       }
       if (current.includes("/proxy?url=")) return;
-      if (/disqus\.com|disq\.us|disquscdn\.com/i.test(raw) || isBrowsable(raw) || shouldProxyAsset(raw)) {
+      if (/disqus\.com|disq\.us|disquscdn\.com|platform\.twitter\.com|syndication\.twitter\.com/i.test(raw) || isBrowsable(raw) || shouldProxyAsset(raw)) {
         frame.setAttribute("src", proxyAsset(raw));
       } else if (raw && !raw.startsWith("about:") && !raw.startsWith("/proxy")) {
         try {
@@ -522,6 +601,29 @@
     post({ type: "jumped" });
   }
 
+  function relayCommentHash() {
+    const hash = location.hash || "";
+    if (!/(comment|reply|edit|report)-\d+/i.test(hash)) return;
+    document.querySelectorAll("iframe[src*='embed%2Fcomments'], iframe[src*='embed/comments']").forEach((frame) => {
+      if (/ads-iframe|taboola/i.test(frame.src || "")) return;
+      try {
+        const win = frame.contentWindow;
+        if (!win) return;
+        win.postMessage(JSON.stringify({ scope: "host", name: "window.hashchange", data: hash }), "*");
+        const postId = (hash.match(/(?:comment|reply|edit|report)-(\d+)/i) || [])[1];
+        const target = postId && win.document?.getElementById("post-" + postId);
+        if (target) target.scrollIntoView({ block: "center" });
+      } catch {
+        /* lounge may still be loading */
+      }
+    });
+  }
+
+  function scheduleCommentHashRelay() {
+    relayCommentHash();
+    [800, 2000, 4500, 8000].forEach((delay) => setTimeout(relayCommentHash, delay));
+  }
+
   function revealDisqusHome() {
     if (!/disqus\.com\/home\//i.test(currentLogicalUrl())) return;
     document.body?.classList.remove("home-drawer");
@@ -551,7 +653,8 @@
         opacity: 1 !important;
       }
       img, video, iframe, table, .wp-block-image, .entry-content { max-width: 100% !important; }
-      iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe#dsq-app, iframe[title*="Disqus"] { min-height: 72vh !important; width: 100% !important; }
+      iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe[src*="disqus.com%2Fembed%2Fcomments"] { min-height: 72vh !important; width: 100% !important; }
+      iframe[src*="ads-iframe"], iframe[src*="ads%2Diframe"], iframe[src*="taboola"], .s1p-sponsored-collapsed { display: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }
       img, video { height: auto; }
       .s1p-embed { margin: 8px 0 12px; border: 1px solid #2a3144; border-radius: 12px; overflow: hidden; background: #0d1018; }
       .s1p-embed-toggle { width: 100%; border: 0; background: #161b27; color: #b6ff3b; font: 600 12px/1.2 -apple-system, sans-serif; padding: 8px 10px; text-align: left; }
@@ -585,6 +688,7 @@
         max-height: min(42vh, 320px) !important;
         overflow: auto !important;
       }
+      .s1p-ad-collapsed, .s1p-ad-collapsed * { display: none !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; overflow: hidden !important; aspect-ratio: auto !important; }
       ${chatFxApi?.chatFxCss?.() || ""}
       ${composerApi?.composerToolsCss?.() || ""}
       ${sunoApi?.sunoPlayerCss?.() || ""}
@@ -607,11 +711,21 @@
       const raw = unwrapProxy(hrefAttr);
       if (!raw || raw.startsWith("#") || raw.startsWith("javascript:")) return;
       const absolute = absolutize(raw);
+      if (isTwitterAppTrap(absolute) || isTwitterAppTrap(raw)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const https = twitterIntentToHttps(absolute) || twitterIntentToHttps(raw);
+        if (https) post({ type: "open-tab", url: https });
+        return;
+      }
       if (isBrowsable(absolute)) {
         event.preventDefault();
         event.stopPropagation();
         const blank = String(anchor.getAttribute("target") || "").toLowerCase() === "_blank";
-        post({ type: blank || shouldOpenDisqusLoginTab(absolute) ? "open-tab" : "navigate", url: absolute });
+        post({
+          type: blank || shouldOpenDisqusLoginTab(absolute) || shouldOpenOffArticleTab(absolute) ? "open-tab" : "navigate",
+          url: absolute,
+        });
         return;
       }
       event.preventDefault();
@@ -645,9 +759,9 @@
       applyCompact();
       applyPeopleRules();
       scanEmbeds(document);
+      scanAds(document);
       scanChatFx(document);
       scanSecrets(document);
-      placeSecretButtons();
       scanComposerUi(document);
       forwardToFrames(data);
     }
@@ -660,7 +774,6 @@
       applyPeopleRules();
       scanChatFx(document);
       scanSecrets(document);
-      placeSecretButtons();
       scanComposerUi(document);
       forwardToFrames(data);
     }
@@ -709,15 +822,16 @@
         scanAds(node);
         scanChatFx(node);
         scanSecrets(node);
-        placeSecretButtons();
-        scanComposerUi(node);
+      scanComposerUi(node);
         superApi?.syncSharedSuperUpvotes?.(node);
       });
     }
     applyPeopleRules();
     neutralizeHijacks();
     revealDisqusHome();
+    relayCommentHash();
   });
+  window.addEventListener("hashchange", relayCommentHash);
 
   function insertIntoComposer(text, composerId) {
     if (composerApi) {
@@ -806,6 +920,8 @@
     'iframe[src*="adnxs"]',
     'iframe[src*="taboola"]',
     'iframe[src*="outbrain"]',
+    'iframe[src*="ads-iframe"]',
+    'iframe[src*="ads%2Diframe"]',
     'iframe[id*="google_ads"]',
   ].join(",");
 
@@ -941,10 +1057,66 @@
     shell.appendChild(close);
   }
 
+  function collapseAdTree(node) {
+    if (!node || node.nodeType !== 1) return;
+    if (node === document.body || node === document.documentElement) return;
+    const ident = `${node.id || ""} ${node.src || ""} ${node.title || ""}`;
+    if (/disqus_thread|embed(?:%2F|\/)comments|dsq-app/i.test(ident) && !/ads-iframe|ads%2Diframe|taboola/i.test(ident)) return;
+    if (/^dsq-app/i.test(node.id || "") && !/ads-iframe|taboola/i.test(node.src || "")) return;
+    node.classList.add("s1p-ad-collapsed");
+    node.setAttribute("data-s1p-ad-removed", "1");
+    node.style.setProperty("display", "none", "important");
+    node.style.setProperty("height", "0", "important");
+    node.style.setProperty("min-height", "0", "important");
+    node.style.setProperty("margin", "0", "important");
+    node.style.setProperty("padding", "0", "important");
+    let parent = node.parentElement;
+    while (parent && parent !== document.body && parent !== document.documentElement) {
+      if (parent.querySelector?.("#disqus_thread, article, .entry-content, .post, .comment, img, video, .s1p-embed, iframe[src*='embed%2Fcomments'], iframe[id^='dsq-app']")) break;
+      const text = String(parent.textContent || "").replace(/\s+/g, " ").trim();
+      if (text && text.length > 48 && !/sponsored|advertisement|open ad/i.test(text)) break;
+      parent.classList.add("s1p-ad-collapsed");
+      parent.setAttribute("data-s1p-ad-removed", "1");
+      parent.style.setProperty("display", "none", "important");
+      parent.style.setProperty("height", "0", "important");
+      parent.style.setProperty("min-height", "0", "important");
+      parent.style.setProperty("margin", "0", "important");
+      parent.style.setProperty("padding", "0", "important");
+      parent = parent.parentElement;
+    }
+  }
+
+  function collapseSponsoredSlots(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll?.("iframe[src], [data-role='injection'], .advertisement, [class*='sponsored']").forEach((node) => {
+      const blob = `${node.id || ""} ${node.className || ""} ${node.getAttribute?.("src") || ""} ${node.textContent || ""}`;
+      if (/ads-iframe|ads%2Diframe|taboola|sponsored/i.test(blob) && !/embed(?:%2F|\/)comments/i.test(blob)) {
+        collapseAdTree(node);
+        node.classList.add("s1p-sponsored-collapsed");
+      }
+    });
+    scope.querySelectorAll?.("*").forEach((node) => {
+      if (node.children.length) return;
+      if (/^\s*sponsored\s*$/i.test(node.textContent || "")) {
+        collapseAdTree(node.parentElement || node);
+      }
+    });
+  }
+
   function scanAds(root) {
     const scope = root && root.querySelectorAll ? root : document;
-    if (scope.matches && scope.matches(AD_SELECTOR)) wrapAd(scope);
-    scope.querySelectorAll(AD_SELECTOR).forEach(wrapAd);
+    const nodes = [];
+    if (scope.matches && scope.matches(AD_SELECTOR)) nodes.push(scope);
+    scope.querySelectorAll?.(AD_SELECTOR).forEach((node) => nodes.push(node));
+    scope.querySelectorAll?.("iframe[src]").forEach((frame) => {
+      if (/taboola|ads-iframe|doubleclick|googlesyndication|adnxs|outbrain/i.test(frame.getAttribute("src") || "")) nodes.push(frame);
+    });
+    collapseSponsoredSlots(scope);
+    if (settings.removeAds) {
+      nodes.forEach(collapseAdTree);
+      return;
+    }
+    nodes.forEach(wrapAd);
   }
 
   function neutralizeHijacks() {
@@ -976,10 +1148,18 @@
   function interceptExternal(url, { newTab = false } = {}) {
     const target = String(url || "");
     if (!target || target === "about:blank") return true;
+    if (isTwitterAppTrap(target)) {
+      const https = twitterIntentToHttps(target);
+      if (https) post({ type: "open-tab", url: https });
+      return true;
+    }
     try {
       const absolute = new URL(target, currentLogicalUrl()).href;
       if (isBrowsable(absolute)) {
-        post({ type: newTab || shouldOpenDisqusLoginTab(absolute) ? "open-tab" : "navigate", url: absolute });
+        post({
+          type: newTab || shouldOpenDisqusLoginTab(absolute) || shouldOpenOffArticleTab(absolute) ? "open-tab" : "navigate",
+          url: absolute,
+        });
         return true;
       }
       if (looksLikeMedia(absolute)) post({ type: "media", url: absolute });
@@ -1037,7 +1217,23 @@
     return proxy;
   }
 
+  function proxiedNavigationTarget(url) {
+    if (!url || url === "about:blank") return "";
+    if (String(url).startsWith("#")) return "";
+    if (isTwitterAppTrap(url)) return twitterIntentToHttps(url) || "";
+    try {
+      const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
+      if (absolute.startsWith(location.origin)) return "";
+      if (isBrowsable(absolute) || shouldProxyAsset(absolute)) return proxyAsset(absolute);
+    } catch {
+      return "";
+    }
+    return "";
+  }
+
   function guardPopups() {
+    if (window.__s1pNavGuarded) return;
+    window.__s1pNavGuarded = true;
     window.open = function (url) {
       const target = String(url || "");
       if (!target || target === "about:blank") return makePopupProxy();
@@ -1045,38 +1241,60 @@
       return makePopupProxy();
     };
     try {
-      const assign = window.location.assign.bind(window.location);
-      const replace = window.location.replace.bind(window.location);
-      window.location.assign = function (url) {
+      const assign = Location.prototype.assign;
+      const replace = Location.prototype.replace;
+      Location.prototype.assign = function (url) {
+        if (isTwitterAppTrap(url)) return interceptExternal(url);
+        const proxied = proxiedNavigationTarget(url);
+        if (proxied) return assign.call(this, proxied);
         const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
-        if (isBrowsable(absolute) || absolute.startsWith(location.origin)) return assign(url);
+        if (isBrowsable(absolute) || absolute.startsWith(location.origin) || String(url || "").startsWith("#")) {
+          return assign.call(this, url);
+        }
         interceptExternal(absolute);
       };
-      window.location.replace = function (url) {
+      Location.prototype.replace = function (url) {
+        if (isTwitterAppTrap(url)) return interceptExternal(url);
+        const proxied = proxiedNavigationTarget(url);
+        if (proxied) return replace.call(this, proxied);
         const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
-        if (isBrowsable(absolute) || absolute.startsWith(location.origin)) return replace(url);
+        if (isBrowsable(absolute) || absolute.startsWith(location.origin) || String(url || "").startsWith("#")) {
+          return replace.call(this, url);
+        }
         interceptExternal(absolute);
       };
-      const hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype, "href") || Object.getOwnPropertyDescriptor(window.location, "href");
-      if (hrefDesc && typeof hrefDesc.set === "function") {
-        Object.defineProperty(window.location, "href", {
-          configurable: true,
-          enumerable: true,
-          get() {
-            return hrefDesc.get.call(window.location);
-          },
-          set(url) {
-            const absolute = new URL(String(url || ""), currentLogicalUrl()).href;
-            if (isBrowsable(absolute) || absolute.startsWith(location.origin) || String(url || "").startsWith("#")) {
-              hrefDesc.set.call(window.location, url);
-              return;
+    } catch {
+      /* some browsers lock location methods */
+    }
+    try {
+      if (window.navigation && typeof window.navigation.addEventListener === "function") {
+        window.navigation.addEventListener("navigate", (event) => {
+          const dest = event.destination?.url || "";
+          if (!dest || dest.startsWith(location.origin) || String(dest).includes("/proxy?url=")) return;
+          if (isTwitterAppTrap(dest)) {
+            event.preventDefault();
+            interceptExternal(dest, { newTab: true });
+            return;
+          }
+          const proxied = proxiedNavigationTarget(dest);
+          if (proxied && event.cancelable) {
+            event.preventDefault();
+            window.location.replace(proxied);
+            return;
+          }
+          try {
+            const absolute = new URL(dest, currentLogicalUrl()).href;
+            if (!isBrowsable(absolute) && !shouldProxyAsset(absolute) && event.cancelable) {
+              event.preventDefault();
+              interceptExternal(absolute);
             }
-            interceptExternal(absolute);
-          },
+          } catch {
+            /* ignore malformed destinations */
+          }
         });
       }
     } catch {
-      /* some browsers lock location methods */
+      /* Navigation API unavailable */
     }
   }
 
@@ -1152,19 +1370,35 @@
     post({ type: "secret-encrypted", composerId: composer?.id || composerId || "" });
   }
 
-  function placeSecretButtons() {
+  function removeFloatingSecretButtons() {
+    document.querySelectorAll(".s1p-secret-btn").forEach((button) => button.remove());
+  }
+
+  function keepComposerCaretVisible() {
     const node = composerNode();
-    if (!node || document.querySelector(".s1p-secret-btn")) return;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "s1p-secret-btn";
-    button.textContent = "Secret Message";
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      encryptComposerInPlace();
+    if (!node) return;
+    const view = window.visualViewport;
+    const keyboard = view ? Math.max(0, window.innerHeight - view.height - view.offsetTop) : 0;
+    document.documentElement.style.setProperty("--s1p-keyboard", `${keyboard}px`);
+    document.body.style.paddingBottom = keyboard ? `${keyboard + 16}px` : "";
+    try {
+      node.scrollIntoView({ block: "center", inline: "nearest" });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function bindComposerViewport() {
+    if (window.__s1pViewportBound) return;
+    window.__s1pViewportBound = true;
+    const refresh = () => keepComposerCaretVisible();
+    window.visualViewport?.addEventListener("resize", refresh);
+    window.visualViewport?.addEventListener("scroll", refresh);
+    document.addEventListener("focusin", (event) => {
+      if (event.target?.closest?.("[contenteditable], textarea, .s1p-lmo-btn, .s1p-lmo-panel")) {
+        setTimeout(refresh, 50);
+      }
     });
-    const host = node.closest("form, .reply, .textarea-wrapper, .edit-textarea-wrapper") || node.parentElement;
-    host?.appendChild(button);
   }
 
   function hookVotes() {
@@ -1217,7 +1451,8 @@
       hookVotes();
       scanChatFx(document);
       await scanSecrets(document);
-      placeSecretButtons();
+      removeFloatingSecretButtons();
+      bindComposerViewport();
       scanComposerUi(document);
       superApi.syncSharedSuperUpvotes?.(document);
       scanEmbeds(document);
@@ -1281,7 +1516,10 @@
     const captcha = Boolean(
       document.querySelector(".g-recaptcha, iframe[src*='recaptcha'], textarea[name='g-recaptcha-response'], #error-message")
     );
-    if (data.submit && !captcha) {
+    const twoFactor = Boolean(
+      document.querySelector("input[name='code'], input[name='otp'], input[autocomplete='one-time-code']")
+    );
+    if (data.submit && !captcha && !twoFactor) {
       const form = document.querySelector("#auth-form") || username.form;
       if (form?.requestSubmit) form.requestSubmit();
       else form?.submit();
@@ -1289,7 +1527,8 @@
     post({
       type: "login-filled",
       captcha,
-      submitted: Boolean(data.submit && !captcha),
+      twoFactor,
+      submitted: Boolean(data.submit && !captcha && !twoFactor),
       passwordLength: String(password.value || "").length,
       exact: password.value === passValue,
     });
@@ -1478,6 +1717,7 @@
   installMessageProxy();
   watchDisqusAuth();
   stripFrameLocks();
+  guardPopups();
 
   function boot() {
     stripFrameLocks();
@@ -1488,10 +1728,12 @@
     scanAds(document);
     neutralizeHijacks();
     revealDisqusHome();
+    scheduleCommentHashRelay();
     applyPeopleRules();
     observer.observe(document.documentElement, { childList: true, subtree: true });
     loadEnhancers();
-    placeSecretButtons();
+    removeFloatingSecretButtons();
+    bindComposerViewport();
     scanComposerUi(document);
     post({
       type: "ready",
@@ -1500,6 +1742,7 @@
       hash: location.hash || "",
       errorText: document.querySelector("#error-message")?.textContent || "",
       captcha: Boolean(document.querySelector(".g-recaptcha, iframe[src*='recaptcha']")),
+      twoFactor: Boolean(document.querySelector("input[name='code'], input[name='otp'], input[autocomplete='one-time-code']")),
     });
   }
 
