@@ -1,4 +1,4 @@
-import { wrapChatFx } from "./chat-fx.js";
+import { bindChatFx, chatFxCss, hasChatFx, renderChatFxHtml, wrapChatFx } from "./chat-fx.js";
 
 export const COMPOSER_EDITOR_SELECTOR = [
   "[data-slate-editor='true']",
@@ -120,6 +120,69 @@ function insertEditableText(node, text) {
     if (doc.execCommand?.("insertText", false, text)) return true;
   } catch {
     /* fall through to manual insertion */
+  }
+  return false;
+}
+
+function revealComposerCaret(node) {
+  if (!node) return;
+  try {
+    node.focus?.();
+    const sel = node.ownerDocument?.getSelection?.();
+    const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
+    const rect = range?.getBoundingClientRect?.();
+    if (rect && (rect.bottom > (node.ownerDocument.defaultView?.visualViewport?.height || 0) - 12 || rect.top < 0)) {
+      node.scrollIntoView?.({ block: "center", inline: "nearest" });
+    } else {
+      node.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  } catch {
+    /* keep typing even if scroll fails */
+  }
+}
+
+function replaceEditableRange(node, start, end, insertion) {
+  const doc = node.ownerDocument;
+  try {
+    node.focus?.();
+    placeCaretAtOffset(node, start);
+    const sel = doc.getSelection?.();
+    if (sel && doc.createRange) {
+      const range = doc.createRange();
+      const walkerStart = start;
+      placeCaretAtOffset(node, walkerStart);
+      if (end > start) {
+        const endRange = doc.createRange();
+        placeCaretAtOffset(node, end);
+        const endSel = doc.getSelection();
+        const endPoint = endSel?.rangeCount ? endSel.getRangeAt(0) : null;
+        placeCaretAtOffset(node, start);
+        const startSel = doc.getSelection();
+        const startPoint = startSel?.rangeCount ? startSel.getRangeAt(0) : null;
+        if (startPoint && endPoint) {
+          range.setStart(startPoint.startContainer, startPoint.startOffset);
+          range.setEnd(endPoint.startContainer, endPoint.startOffset);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    }
+    if (doc.execCommand?.("insertText", false, insertion)) return true;
+    const live = doc.getSelection?.();
+    if (live?.rangeCount) {
+      const range = live.getRangeAt(0);
+      range.deleteContents();
+      const text = doc.createTextNode(insertion);
+      range.insertNode(text);
+      range.setStartAfter(text);
+      range.collapse(true);
+      live.removeAllRanges();
+      live.addRange(range);
+      node.dispatchEvent(inputEvent(node));
+      return true;
+    }
+  } catch {
+    /* fall through */
   }
   return false;
 }
@@ -268,13 +331,17 @@ function replaceComposerRange(node, start, end, insertion) {
     /* keep going */
   }
   if (isEditableNode(node)) {
-    const current = composerText(node);
-    const next = `${current.slice(0, from)}${tagged}${current.slice(to)}`;
-    node.textContent = next;
-    node.dispatchEvent(inputEvent(node));
+    const inserted = replaceEditableRange(node, from, to, tagged);
+    if (!inserted) {
+      const current = composerText(node);
+      const next = `${current.slice(0, from)}${tagged}${current.slice(to)}`;
+      node.textContent = next;
+      node.dispatchEvent(inputEvent(node));
+    }
     const caret = from + tagged.length;
     placeCaretAtOffset(node, caret);
     captureComposerSelection(node);
+    revealComposerCaret(node);
     return true;
   }
   const value = node.value || "";
@@ -426,19 +493,39 @@ function panelHtml() {
     <div class="s1p-lmo-panel-title">Comment tools</div>
     <button type="button" data-s1p-action="drive">Image / Drive upload</button>
     <div class="s1p-lmo-fx">
-      ${FX_TAGS.map((tag) => `<button type="button" data-s1p-action="fx" data-fx="${tag}">{${tag}}</button>`).join("")}
+      ${FX_TAGS.map(
+        (tag) =>
+          `<button type="button" class="s1p-fx s1p-fx-${tag} s1p-fx-play" data-s1p-action="fx" data-fx="${tag}" data-s1p-fx="${tag}">{${tag}}</button>`
+      ).join("")}
     </div>
+    <div class="s1p-fx-preview" data-s1p-fx-preview>Pick an effect to preview it here.</div>
     <button type="button" data-s1p-action="secret">Secret Message</button>
     <button type="button" data-s1p-action="meme">Meme / snippet</button>
     <div class="s1p-lmo-fx-prompt hidden" data-s1p-fx-prompt hidden>
       <label class="s1p-lmo-fx-label" data-s1p-fx-label>Text for effect…</label>
       <input type="text" data-s1p-fx-input maxlength="280" placeholder="Text for Melt…">
+      <div class="s1p-fx-preview" data-s1p-fx-typed-preview></div>
       <button type="button" data-s1p-fx-insert>Insert</button>
     </div>
   `;
 }
 
-function showFxPrompt(panel, tag) {
+export function previewChatFxHtml(text, tag) {
+  const phrase = String(text || "").trim() || "Preview";
+  if (hasChatFx(phrase)) return renderChatFxHtml(phrase);
+  return renderChatFxHtml(wrapChatFx(phrase, tag || "boom"));
+}
+
+function updatePanelPreview(panel, tag, text) {
+  const preview = panel.querySelector("[data-s1p-fx-preview]");
+  const typed = panel.querySelector("[data-s1p-fx-typed-preview]");
+  const html = previewChatFxHtml(text, tag);
+  if (preview) preview.innerHTML = html;
+  if (typed) typed.innerHTML = html;
+  bindChatFx(panel);
+}
+
+function showFxPrompt(panel, tag, seed = "") {
   const prompt = panel.querySelector("[data-s1p-fx-prompt]");
   if (!prompt) return;
   prompt.hidden = false;
@@ -449,9 +536,34 @@ function showFxPrompt(panel, tag) {
   if (label) label.textContent = `Text for ${tag[0].toUpperCase()}${tag.slice(1)}…`;
   if (input) {
     input.placeholder = `Text for ${tag[0].toUpperCase()}${tag.slice(1)}…`;
-    input.value = "";
+    input.value = seed;
+    updatePanelPreview(panel, tag, seed);
     setTimeout(() => input.focus(), 0);
+  } else {
+    updatePanelPreview(panel, tag, seed);
   }
+}
+
+export function syncComposerFxStrip(editor) {
+  if (!editor) return null;
+  const root = findComposerRoot(editor) || editor.parentElement;
+  if (!root) return null;
+  const text = composerText(editor);
+  let strip = root.querySelector?.(".s1p-fx-preview-strip");
+  if (!hasChatFx(text)) {
+    strip?.remove();
+    return null;
+  }
+  if (!strip) {
+    strip = editor.ownerDocument.createElement("div");
+    strip.className = "s1p-fx-preview-strip";
+    strip.setAttribute("data-s1p-fx-strip", "1");
+    const host = editor.closest?.(".textarea-wrapper, .textarea-outer-wrapper, [data-role='textarea']") || root;
+    host.insertAdjacentElement("afterbegin", strip);
+  }
+  strip.innerHTML = `<div class="s1p-fx-preview-label">Chat FX preview</div>${renderChatFxHtml(text)}`;
+  bindChatFx(strip);
+  return strip;
 }
 
 export function applyComposerAction(composerId, action, payload = {}, helpers = {}) {
@@ -464,9 +576,11 @@ export function applyComposerAction(composerId, action, payload = {}, helpers = 
     const tag = payload.tag || "boom";
     if (payload.text) {
       const inserted = insertWrappedChatFx(editor, tag, payload.text, payload.selection);
+      syncComposerFxStrip(editor);
       return { ...inserted, composerId: composer.id };
     }
     const wrapped = wrapComposerSelection(editor, tag, payload.selection);
+    syncComposerFxStrip(editor);
     return { ...wrapped, composerId: composer.id };
   }
   if (action === "secret") {
@@ -505,7 +619,11 @@ function openPanel(button, composerId, handlers) {
       const text = String(input?.value || "");
       const result = applyComposerAction(composerId, "fx", { tag, text });
       handlers.onAction?.({ action: "fx", composerId, tag, text, result });
-      if (result.ok) closePanels(doc);
+      if (result.ok) {
+        const editor = getComposerById(composerId)?.editor;
+        syncComposerFxStrip(editor);
+        closePanels(doc);
+      }
       return;
     }
     const actionBtn = event.target.closest?.("[data-s1p-action]");
@@ -520,10 +638,15 @@ function openPanel(button, composerId, handlers) {
       if (selection?.text) {
         const result = applyComposerAction(composerId, "fx", { tag, selection });
         handlers.onAction?.({ action, composerId, tag, result });
-        if (result.ok) closePanels(doc);
+        if (result.ok) {
+          syncComposerFxStrip(composer?.editor);
+          closePanels(doc);
+        }
         return;
       }
-      showFxPrompt(panel, tag);
+      const selected = selection?.text || "";
+      updatePanelPreview(panel, tag, selected || composerText(composer?.editor) || tag);
+      showFxPrompt(panel, tag, selected);
       handlers.onAction?.({ action, composerId, tag, needsText: true });
       return;
     }
@@ -537,10 +660,18 @@ function openPanel(button, composerId, handlers) {
     event.preventDefault();
     panel.querySelector("[data-s1p-fx-insert]")?.click();
   });
+  panel.addEventListener("input", (event) => {
+    const input = event.target.closest?.("[data-s1p-fx-input]");
+    if (!input) return;
+    const prompt = panel.querySelector("[data-s1p-fx-prompt]");
+    updatePanelPreview(panel, prompt?.dataset.fx || "melt", input.value);
+  });
   doc.body.appendChild(panel);
   placePanel(panel, button);
-  button.setAttribute("aria-expanded", "true");
   const composer = getComposerById(composerId);
+  const seed = getCapturedComposerSelection(composer?.editor)?.text || composerText(composer?.editor);
+  if (seed) updatePanelPreview(panel, "boom", seed);
+  button.setAttribute("aria-expanded", "true");
   composer?.editor?.focus?.();
   return panel;
 }
@@ -589,6 +720,7 @@ export function scanComposerTools(root = document, handlers = {}) {
   for (const editor of editors) {
     const button = injectLmoButton(editor, handlers);
     if (button) buttons.push(button);
+    syncComposerFxStrip(editor);
     if (!editor.__s1pComposerFocusBound) {
       editor.__s1pComposerFocusBound = true;
       editor.addEventListener("keyup", () => captureComposerSelection(editor));
@@ -598,6 +730,8 @@ export function scanComposerTools(root = document, handlers = {}) {
         const active = editor.ownerDocument.activeElement;
         if (active === editor || editor.contains?.(active)) captureComposerSelection(editor);
       });
+      editor.addEventListener("input", () => syncComposerFxStrip(editor));
+      editor.addEventListener("keyup", () => syncComposerFxStrip(editor));
       editor.addEventListener("focus", () => {
         rememberActiveComposer(editor);
         captureComposerSelection(editor);
@@ -662,6 +796,18 @@ export function composerToolsCss() {
     }
     .s1p-lmo-fx { display: flex; flex-wrap: wrap; gap: 6px; }
     .s1p-lmo-fx button { min-height: 34px; padding: 0 8px; font-size: 12px; }
+    .s1p-fx-preview, .s1p-fx-preview-strip {
+      min-height: 36px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: #0b0e16;
+      border: 1px solid #2a3144;
+      color: #eef2e8;
+      font: 600 14px/1.4 -apple-system, sans-serif;
+    }
+    .s1p-fx-preview-strip { margin: 0 0 8px; }
+    .s1p-fx-preview-label { color: #93a08a; font: 800 10px/1.2 -apple-system, sans-serif; margin-bottom: 4px; letter-spacing: .04em; text-transform: uppercase; }
+    ${chatFxCss()}
     .s1p-lmo-fx-prompt { display: grid; gap: 6px; }
     .s1p-lmo-fx-prompt.hidden, .s1p-lmo-fx-prompt[hidden] { display: none !important; }
     .s1p-lmo-fx-label { color: #93a08a; font: 700 12px/1.2 -apple-system, sans-serif; }

@@ -14,6 +14,11 @@ test("matches LMO regular name variants", () => {
   assert.equal(matchVoiceRule("Dom").id, "dom");
   assert.equal(matchVoiceRule("Dank Cthulu").id, "dc");
   assert.equal(matchVoiceRule("Banned As DC").id, "dc");
+  assert.equal(matchVoiceRule("DC").id, "dc");
+  assert.equal(pickVoiceAction(matchVoiceRule("Banned As DC"), "up").clip, "/sounds/dc-up.mp3");
+  assert.equal(pickVoiceAction(matchVoiceRule("Banned As DC"), "up").speech, "Thanks, but your praise is meaningless.");
+  assert.equal(pickVoiceAction(matchVoiceRule("Content Unavailable"), "up").clip, "/sounds/unavailable-up.mp3");
+  assert.equal(pickVoiceAction(matchVoiceRule("Dom"), "up").clip, "/sounds/dom-up.mp3");
   assert.equal(matchVoiceRule("Content Unavailable").id, "unavailable");
   assert.equal(matchVoiceRule("Rowdy Roddy Rathtars").id, "rathtar");
   assert.equal(matchVoiceRule("Necron").id, "rathtar");

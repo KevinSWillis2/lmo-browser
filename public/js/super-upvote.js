@@ -22,7 +22,8 @@ export function scoreLabel(combo) {
 
 export function superUpvoteCss() {
   return `
-    .s1p-super-btn { transform-origin: center center; transition: transform .18s cubic-bezier(.2,1.6,.3,1), filter .18s ease, background-color .18s ease, color .18s ease; }
+    .s1p-super-btn { transform-origin: center center; transition: transform .18s cubic-bezier(.2,1.6,.3,1), filter .18s ease, background-color .18s ease, color .18s ease; max-width: 4.8em; overflow: visible; }
+    .s1p-super-btn.s1p-heat-rainbow, .s1p-super-btn.s1p-heat-red, .s1p-super-btn.s1p-heat-orange { margin-right: 8px; }
     .s1p-super-btn.s1p-heat-green { color: #16a34a !important; filter: drop-shadow(0 0 4px rgba(34,197,94,.7)); }
     .s1p-super-btn.s1p-heat-yellow { color: #eab308 !important; filter: drop-shadow(0 0 6px rgba(234,179,8,.8)); }
     .s1p-super-btn.s1p-heat-orange { color: #f97316 !important; filter: drop-shadow(0 0 8px rgba(249,115,22,.85)); }
@@ -138,8 +139,10 @@ export function applyHeat(button, combo) {
   button.classList.add("s1p-super-btn");
   button.classList.remove("s1p-heat-green", "s1p-heat-yellow", "s1p-heat-orange", "s1p-heat-red", "s1p-heat-rainbow");
   button.classList.add(`s1p-heat-${heatTier(combo)}`);
-  const scale = 1 + Math.min(combo, 18) * 0.07;
-  button.style.transform = `scale(${scale})`;
+  const scale = 1 + Math.min(combo, 8) * 0.015;
+  button.style.transform = `scale(${Math.min(scale, 1.12)})`;
+  button.style.zIndex = "1";
+  button.style.position = "relative";
 }
 
 export function fireSuperUpvote(button, combo) {

@@ -1,16 +1,7 @@
 import { isBrowsableHost } from "./hosts.js";
+import { unwrapProxyHref } from "./nav-url.js";
 
-export function unwrapProxyHref(href, base = "https://lastmovieoutpost.com/") {
-  try {
-    const url = new URL(String(href || ""), base);
-    if (url.pathname === "/proxy" && url.searchParams.get("url")) {
-      return url.searchParams.get("url");
-    }
-    return url.href;
-  } catch {
-    return String(href || "");
-  }
-}
+export { unwrapProxyHref };
 
 export function isLmoArticleUrl(rawUrl) {
   try {

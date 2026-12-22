@@ -1,4 +1,4 @@
-const CACHE = "sh1tp0st3r-shell-v17";
+const CACHE = "sh1tp0st3r-shell-v18";
 const SHELL = [
   "/",
   "/index.html",
@@ -19,6 +19,9 @@ const SHELL = [
   "/js/suno-player.js",
   "/js/audio-unlock.js",
   "/js/browse-nav.js",
+  "/js/nav-url.js",
+  "/js/ad-removal.js",
+  "/js/disqus-autologin.js",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
