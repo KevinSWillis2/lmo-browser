@@ -38,6 +38,48 @@ test("classifies X/Twitter status URLs as inline tweet embeds", () => {
   assert.equal(legacy.provider, "twitter");
 });
 
+test("resolves a server-side tweet card from oEmbed when widgets cannot run", async () => {
+  const { resolveTwitterCard, resetTwitterFetch, setTwitterFetch, parseOembedHtml } = await import("../lib/twitter.js");
+  const { resolveEmbed } = await import("../lib/embeds.js");
+  setTwitterFetch(async (url) => {
+    const href = String(url);
+    if (href.includes("/oembed")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          author_name: "Israel ישראל",
+          author_url: "https://x.com/Israel",
+          html: '<blockquote class="twitter-tweet"><p lang="en" dir="ltr">Oy to the world.</p>&mdash; Israel</blockquote>',
+        }),
+      };
+    }
+    return { ok: false, status: 403, json: async () => ({ error: "Forbidden." }) };
+  });
+  try {
+    const parsed = parseOembedHtml('<blockquote><p>Oy to the world.</p></blockquote>');
+    assert.equal(parsed.text, "Oy to the world.");
+    const card = await resolveTwitterCard("https://x.com/Israel/status/2135436456156188927");
+    assert.equal(card.ok, true);
+    assert.equal(card.card, true);
+    assert.equal(card.author, "Israel ישראל");
+    assert.match(card.text, /Oy to the world/);
+    assert.equal(card.tweetUrl, "https://x.com/Israel/status/2135436456156188927");
+    const embed = await resolveEmbed("https://x.com/Israel/status/2135436456156188927");
+    assert.equal(embed.provider, "twitter");
+    assert.equal(embed.card, true);
+    assert.equal(embed.embedUrl, null);
+  } finally {
+    resetTwitterFetch();
+  }
+});
+
+test("unwraps Disqus redirect wrappers around tweet URLs", async () => {
+  const inject = await (await import("node:fs/promises")).readFile(new URL("../public/inject/sh1tp0st3r-inject.js", import.meta.url), "utf8");
+  assert.match(inject, /unwrapDisqusRedirect/);
+  assert.match(inject, /disq\\.us/);
+});
+
 test("rewrites Twitter widget iframes onto the proxy", () => {
   const html = `<html><body>
     <iframe src="https://platform.twitter.com/embed/Tweet.html?id=20"></iframe>

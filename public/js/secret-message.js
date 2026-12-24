@@ -96,12 +96,21 @@ export async function decryptSecret(blockOrPayload, passphrase) {
 
 export function secretMessageCss() {
   return `
-    .s1p-secret { display: block; margin: 6px 0; padding: 7px 9px; border-radius: 8px; background: rgba(75, 29, 122, 0.22); border: 1px solid #4b1d7a; color: #7c3aed; font: 12.5px/1.25 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: -0.02em; }
-    .s1p-secret-flag { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px; padding: 0; border: 0; background: transparent; color: #c4b5fd; font: 800 10px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; cursor: pointer; }
-    .s1p-secret-body { color: #7c3aed; white-space: pre-wrap; word-break: break-word; }
-    .s1p-secret-raw { color: #a78bfa; word-break: break-all; }
-    .s1p-secret-locked { color: #c4b5fd; }
+    .s1p-secret, .post-message .s1p-secret, .s1p-secret-body, .s1p-secret-body * {
+      color: #6d28d9 !important;
+    }
+    .s1p-secret { display: block; margin: 6px 0; padding: 7px 9px; border-radius: 8px; background: rgba(109, 40, 217, 0.14) !important; border: 1px solid #7c3aed; font: 13px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: -0.02em; }
+    .s1p-secret-flag { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px; padding: 0; border: 0; background: transparent; color: #5b21b6 !important; font: 800 10px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; cursor: pointer; }
+    .s1p-secret-body { color: #6d28d9 !important; white-space: pre-wrap; word-break: break-word; font-weight: 700; }
+    .s1p-secret-raw { color: #5b21b6 !important; word-break: break-all; }
+    .s1p-secret-locked { color: #6d28d9 !important; }
     .s1p-secret-btn { display: none !important; }
+    @media (prefers-color-scheme: dark) {
+      .s1p-secret, .post-message .s1p-secret, .s1p-secret-body, .s1p-secret-body * { color: #e9d5ff !important; }
+      .s1p-secret { background: rgba(88, 28, 135, 0.42) !important; border-color: #c084fc; }
+      .s1p-secret-flag, .s1p-secret-raw { color: #ddd6fe !important; }
+    }
+    html.s1p-compact .s1p-secret, html.s1p-compact .s1p-secret-body, html.s1p-compact .s1p-secret-body * { color: #e9d5ff !important; }
   `;
 }
 
@@ -117,7 +126,7 @@ export function renderSecretHtml(plain, cipher, { locked = false, raw = false } 
   const flag = locked ? "🔒 locked" : "🔓 decoded";
   const body = locked || raw
     ? `<div class="s1p-secret-body s1p-secret-raw">${escapeHtml(cipher)}</div>`
-    : `<div class="s1p-secret-body">${escapeHtml(plain)}</div>`;
+    : `<div class="s1p-secret-body" style="color:#6d28d9">${escapeHtml(plain)}</div>`;
   return `<button type="button" class="s1p-secret-flag">${flag}${raw ? " · raw" : ""}</button>${body}`;
 }
 

@@ -68,9 +68,29 @@ export function renderChatFxHtml(text) {
     .join("");
 }
 
+export const DEFAULT_FX_LOOP_SEC = 10;
+
+export function clampFxLoopSec(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_FX_LOOP_SEC;
+  return Math.min(60, Math.max(1, Math.round(num)));
+}
+
+export function prefersReducedMotion(view = globalThis) {
+  try {
+    return Boolean(view.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  } catch {
+    return false;
+  }
+}
+
 export function chatFxCss() {
   return `
     .s1p-fx { display: inline-block; position: relative; transform: translateZ(0); will-change: transform, opacity, filter; cursor: pointer; }
+    @media (prefers-reduced-motion: reduce) {
+      .s1p-fx-play { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+      .s1p-fx-shock, .s1p-fx-spark, .s1p-fx-confetti-bit { display: none !important; }
+    }
     .s1p-fx-play.s1p-fx-boom { animation: s1p-boom .72s cubic-bezier(.2,1.4,.3,1) both; }
     .s1p-fx-play.s1p-fx-throb { animation: s1p-throb 1.05s ease-in-out 2 both; }
     .s1p-fx-play.s1p-fx-melt { animation: s1p-melt 1.15s ease-in both; }
@@ -135,9 +155,64 @@ function decorateFx(node) {
   }
 }
 
+const loopState = {
+  intervalSec: DEFAULT_FX_LOOP_SEC,
+  timer: 0,
+  reducedMotion: false,
+};
+
+export function setChatFxLoopInterval(seconds) {
+  loopState.intervalSec = clampFxLoopSec(seconds);
+  loopState.reducedMotion = prefersReducedMotion();
+  scheduleChatFxLoop(typeof document !== "undefined" ? document : null);
+  return loopState.intervalSec;
+}
+
+export function getChatFxLoopInterval() {
+  return loopState.intervalSec;
+}
+
+function replayAllFx(root) {
+  const scope = root && root.querySelectorAll ? root : typeof document !== "undefined" ? document : null;
+  if (!scope) return 0;
+  let count = 0;
+  scope.querySelectorAll(".s1p-fx").forEach((node) => {
+    if (node.classList.contains("s1p-fx-spoiler") && !node.classList.contains("s1p-fx-revealed")) return;
+    retrigger(node);
+    count += 1;
+  });
+  return count;
+}
+
+export function scheduleChatFxLoop(root = typeof document !== "undefined" ? document : null) {
+  if (loopState.timer) {
+    clearTimeout(loopState.timer);
+    loopState.timer = 0;
+  }
+  if (!root) return;
+  loopState.reducedMotion = prefersReducedMotion(root.defaultView || globalThis);
+  if (loopState.reducedMotion) return;
+  const wait = clampFxLoopSec(loopState.intervalSec) * 1000;
+  loopState.timer = setTimeout(() => {
+    replayAllFx(root);
+    scheduleChatFxLoop(root);
+  }, wait);
+  loopState.timer.unref?.();
+}
+
+export function stopChatFxLoop() {
+  if (loopState.timer) {
+    clearTimeout(loopState.timer);
+    loopState.timer = 0;
+  }
+}
+
 export function bindChatFx(root = document) {
   const scope = root && root.addEventListener ? root : document;
-  if (scope.__s1pFxBound) return;
+  if (scope.__s1pFxBound) {
+    scheduleChatFxLoop(scope.ownerDocument || scope);
+    return;
+  }
   scope.__s1pFxBound = true;
   scope.addEventListener("click", (event) => {
     const node = event.target.closest?.(".s1p-fx");
@@ -145,6 +220,7 @@ export function bindChatFx(root = document) {
     if (node.classList.contains("s1p-fx-spoiler")) node.classList.add("s1p-fx-revealed");
     retrigger(node);
   });
+  scheduleChatFxLoop(scope.ownerDocument || scope);
 }
 
 export function applyChatFx(root = document) {
@@ -179,5 +255,6 @@ export function applyChatFx(root = document) {
     parent.replaceChild(frag, node);
     changed += 1;
   }
+  if (changed) scheduleChatFxLoop(doc);
   return changed;
 }

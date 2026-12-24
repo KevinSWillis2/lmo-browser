@@ -25,11 +25,28 @@ test("matches LMO regular name variants", () => {
   assert.equal(matchVoiceRule("Random Poster"), null);
 });
 
+test("fuzzy-matches Arcanaut, Bob word boundaries, and new character names", () => {
+  assert.equal(matchVoiceRule("AI.Rcanaut GPT").id, "arcanaut");
+  assert.equal(matchVoiceRule("Arcanaut Textwall Ranger").id, "arcanaut");
+  assert.equal(matchVoiceRule("A1.Rcanaut").id, "arcanaut");
+  assert.equal(matchVoiceRule("eBob").id, "bob-hothman");
+  assert.equal(matchVoiceRule("BobX").id, "bob-hothman");
+  assert.equal(matchVoiceRule("Bobcat"), null);
+  assert.equal(matchVoiceRule("RayRay").id, "rayray");
+  assert.equal(matchVoiceRule("KittyBumps").id, "kittybumps");
+  assert.equal(matchVoiceRule("Volbeck").id, "volbeck");
+  assert.equal(matchVoiceRule("Winston C. Smith").id, "winston");
+  assert.equal(matchVoiceRule("Tyrannosaurus Reich").id, "tyrano");
+  assert.equal(matchVoiceRule("TyranosaurusReich").id, "tyrano");
+  assert.equal(pickVoiceAction(matchVoiceRule("Rathtars"), "up").speech, "Chili has beans!");
+  assert.equal(pickVoiceAction(matchVoiceRule("RayRay"), "up").clip, "/sounds/rayray-up.mp3");
+});
+
 test("picks upvote and downvote actions", () => {
   const bob = matchVoiceRule("eBob");
   const up = pickVoiceAction(bob, "up");
   const down = pickVoiceAction(bob, "down");
-  assert.match(up.clip, /bob-up-/);
+  assert.match(up.clip, /\/sounds\/bob\//);
   assert.match(down.clip, /bob-down-/);
   assert.equal(pickVoiceAction(matchVoiceRule("Yancy"), "down"), null);
 });

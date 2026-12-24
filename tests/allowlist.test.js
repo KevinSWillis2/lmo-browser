@@ -108,6 +108,18 @@ test("builds embed targets", () => {
 
   const tweet = classifyMedia("https://x.com/LastMovieOutpost/status/20");
   assert.equal(tweet.provider, "twitter");
+
+  const imgur = classifyMedia("https://imgur.com/AbC1234");
+  assert.equal(imgur.provider, "image");
+  assert.match(imgur.embedUrl, /i\.imgur\.com\/AbC1234/);
+  assert.equal(classifyMedia("https://media.tenor.com/tHerqR2icnQAAAAM/drinking-fail.gif").provider, "gif");
+});
+
+test("allowlists image CDNs used by Disqus comments", async () => {
+  const { isAllowedProxyHost } = await import("../lib/allowlist.js");
+  assert.equal(isAllowedProxyHost("i.imgur.com"), true);
+  assert.equal(isAllowedProxyHost("media.tenor.com"), true);
+  assert.equal(isAllowedProxyHost("media.giphy.com"), true);
 });
 
 

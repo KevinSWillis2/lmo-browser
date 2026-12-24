@@ -14,7 +14,7 @@ export function sunoPlayerCss() {
     .s1p-suno-title { color: #eef2e8; font: 800 13px/1.3 -apple-system, sans-serif; margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .s1p-suno-artist { color: #93a08a; font: 600 12px/1.3 -apple-system, sans-serif; margin-bottom: 6px; }
     .s1p-suno-player audio { width: 100%; }
-    .s1p-suno-embed { width: 100%; min-height: 180px; border: 0; background: #000; }
+    .s1p-suno-embed { display: block; width: 100% !important; max-width: 100%; height: 220px; min-height: 180px; border: 0; background: #000; }
     .s1p-suno-fallback { display: block; padding: 0 10px 10px; color: #9ad0ff; font: 12px/1.3 -apple-system, sans-serif; }
   `;
 }
@@ -39,7 +39,7 @@ export function renderSunoPlayerHtml(info = {}, originalUrl = "") {
     ? `<audio class="s1p-suno-audio" controls playsinline webkit-playsinline preload="metadata" src="${escapeHtml(stream)}"></audio>`
     : "";
   const iframe =
-    (!stream || info.fallback) && embed
+    embed && (!stream || info.fallback || info.playable === false)
       ? `<iframe class="s1p-suno-embed" src="${escapeHtml(embed)}" allow="autoplay; encrypted-media" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>`
       : "";
   const fallbackHref = escapeHtml(info.songUrl || originalUrl || embed);

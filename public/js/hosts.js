@@ -30,6 +30,12 @@ const SOCIAL_ASSET_SUFFIXES = [
   "fbcdn.net",
   "facebook.net",
   "fbsbx.com",
+  "imgur.com",
+  "tenor.com",
+  "giphy.com",
+  "redd.it",
+  "redditmedia.com",
+  "pinimg.com",
 ];
 
 export function normalizeHost(hostname) {

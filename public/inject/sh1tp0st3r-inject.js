@@ -12,7 +12,9 @@
     highlights: {},
     mutes: [],
     autoEmbed: true,
+    autoOpenEmbeds: true,
     chatFxEnabled: true,
+    chatFxLoopSec: 10,
     voiceEnabled: true,
     voiceRules: [],
     secretPassphrase: "",
@@ -26,6 +28,7 @@
   let composerApi = null;
   let audioApi = null;
   let sunoApi = null;
+  let twitterApi = null;
 
   const seenEmbeds = new WeakSet();
 
@@ -46,10 +49,31 @@
         if (url.hash && String(inner).indexOf("#") === -1) return inner + url.hash;
         return inner;
       }
-      return url.href;
+      return cleanTweetUrl(unwrapDisqusRedirect(url.href));
     } catch {
       return href;
     }
+  }
+
+  function unwrapDisqusRedirect(href) {
+    try {
+      const url = new URL(href, currentLogicalUrl());
+      const host = url.hostname.toLowerCase();
+      const isDisqusRedirect =
+        host === "disq.us" ||
+        host.endsWith(".disq.us") ||
+        ((host === "disqus.com" || host.endsWith(".disqus.com")) && /\/url\/?$/i.test(url.pathname));
+      if (!isDisqusRedirect) return url.href;
+      const inner = url.searchParams.get("url");
+      if (!inner) return url.href;
+      return unwrapDisqusRedirect(decodeURIComponent(inner));
+    } catch {
+      return href;
+    }
+  }
+
+  function cleanTweetUrl(href) {
+    return String(href || "").replace(/(\/(?:status(?:es)?|i\/status)\/\d+):[A-Za-z0-9_-]+/i, "$1");
   }
 
   function currentLogicalUrl() {
@@ -224,9 +248,9 @@
     if (/facebook\.com|fb\.watch|instagram\.com/i.test(url)) {
       return /\/(videos|reel|reels|p|tv|watch|posts|photo|photos|share)\b|fb\.watch/i.test(url);
     }
-    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|suno\.com\/(?:song|embed|s)\/|suno\.ai\/(?:song|embed)\/|(?:x|twitter)\.com\/[^/]+\/status(?:es)?\/\d+|\/i\/status\/\d+/i.test(
+    return /bitchute\.com|rumble\.com|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|suno\.com\/(?:song|embed|s)\/|suno\.ai\/(?:song|embed)\/|(?:x|twitter)\.com\/[^/]+\/status(?:es)?\/\d+|\/i\/status\/\d+|imgur\.com|tenor\.com|giphy\.com|uploads\.disquscdn\.com|media\.tenor\.com/i.test(
       url
-    ) || /\.(mp4|webm|mov|mp3|m4a|gif|png|jpe?g|webp)(\?|#|$)/i.test(url);
+    ) || /\.(mp4|webm|mov|mp3|m4a|gif|png|jpe?g|webp|avif)(\?|#|$)/i.test(url);
   }
 
   function proxyAsset(url) {
@@ -257,7 +281,15 @@
         host === "gravatar.com" ||
         host.endsWith(".gravatar.com") ||
         isSunoHost(host) ||
-        isSocialAssetHost(host)
+        isSocialAssetHost(host) ||
+        host === "imgur.com" ||
+        host.endsWith(".imgur.com") ||
+        host === "tenor.com" ||
+        host.endsWith(".tenor.com") ||
+        host === "giphy.com" ||
+        host.endsWith(".giphy.com") ||
+        host === "redd.it" ||
+        host.endsWith(".redd.it")
       );
     } catch {
       return false;
@@ -378,25 +410,46 @@
 
     const bar = document.createElement("button");
     bar.type = "button";
-    bar.className = "s1p-embed-toggle";
-    bar.textContent = "Hide embed";
+    bar.className = "s1p-embed-toggle media-view-toggle";
+    bar.textContent = "View";
 
     const body = document.createElement("div");
     body.className = "s1p-embed-body";
+    const startOpen = settings.autoOpenEmbeds !== false;
+    body.style.display = startOpen ? "block" : "none";
+    bar.textContent = startOpen ? "Hide" : "View";
+    wrap.classList.toggle("s1p-embed-collapsed", !startOpen);
 
     bar.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
       const hidden = body.style.display === "none";
       body.style.display = hidden ? "block" : "none";
-      bar.textContent = hidden ? "Hide embed" : "Show embed";
+      bar.textContent = hidden ? "Hide" : "View";
+      wrap.classList.toggle("s1p-embed-collapsed", !hidden);
     });
 
     if (String(info.provider || "").startsWith("drive")) {
       body.appendChild(driveBadge());
     }
 
-    if (info.provider === "suno") {
+    if (info.provider === "twitter") {
+      if (twitterApi?.mountTwitterCard) {
+        body.appendChild(twitterApi.mountTwitterCard(document, info, originalUrl));
+      } else {
+        const card = document.createElement("div");
+        card.className = "s1p-tweet-card";
+        card.innerHTML = `<div class="s1p-tweet-author">${info.author || "X"}</div><div class="s1p-tweet-text">${info.text || ""}</div>`;
+        const open = document.createElement("a");
+        open.className = "s1p-open-x";
+        open.href = info.tweetUrl || originalUrl;
+        open.target = "_blank";
+        open.rel = "noopener noreferrer";
+        open.textContent = "Open in X";
+        card.appendChild(open);
+        body.appendChild(card);
+      }
+    } else if (info.provider === "suno") {
       if (sunoApi?.mountSunoPlayer) {
         body.appendChild(sunoApi.mountSunoPlayer(document, info, originalUrl));
       } else {
@@ -481,9 +534,15 @@
       body.appendChild(video);
     } else if (info.direct && (info.provider === "image" || info.provider === "gif")) {
       const img = document.createElement("img");
-      img.src = info.embedUrl;
+      img.src = proxiedAsset(info.embedUrl);
       img.alt = "Embedded image";
-      img.loading = "lazy";
+      img.loading = "eager";
+      img.decoding = "async";
+      img.addEventListener("error", () => {
+        if (img.dataset.fallback === "1") return;
+        img.dataset.fallback = "1";
+        img.src = info.embedUrl;
+      });
       body.appendChild(img);
     } else if (info.direct && info.provider === "video") {
       const video = document.createElement("video");
@@ -524,16 +583,89 @@
     return wrap;
   }
 
+  function disqusMediaToggles(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const found = [];
+    scope.querySelectorAll("a, button, span, div").forEach((node) => {
+      const text = String(node.textContent || "").trim();
+      if (!/^(view|hide|show)$/i.test(text)) return;
+      if (node.closest(".s1p-embed, .s1p-lmo-panel, .s1p-secret")) return;
+      if (node.children.length > 2) return;
+      found.push(node);
+    });
+    scope.querySelectorAll(".media-preview-toggle, .media-toggle, [data-action='show-media'], [data-role='media-toggle']").forEach((node) => {
+      if (!found.includes(node)) found.push(node);
+    });
+    return found;
+  }
+
+  function revealHiddenMedia(scope) {
+    if (settings.autoOpenEmbeds === false) return;
+    const root = scope && scope.querySelectorAll ? scope : document;
+    root.querySelectorAll(".post-media, .media-container, .media-preview, [class*='post-media'], [data-role='media']").forEach((box) => {
+      box.querySelectorAll("[hidden], .hidden").forEach((node) => {
+        if (node.closest(".s1p-lmo-panel, .s1p-secret")) return;
+        node.hidden = false;
+        node.removeAttribute("hidden");
+        node.classList.remove("hidden");
+        if (node.style.display === "none") node.style.display = "";
+      });
+    });
+  }
+
+  function scanDisqusMedia(root) {
+    const toggles = disqusMediaToggles(root);
+    toggles.forEach((toggle) => {
+      toggle.classList.add("s1p-disqus-view");
+    });
+    revealHiddenMedia(root);
+    document.querySelectorAll(".s1p-embed").forEach((wrap) => {
+      const body = wrap.querySelector(".s1p-embed-body");
+      const bar = wrap.querySelector(".s1p-embed-toggle");
+      if (!body || !bar) return;
+      const mediaHost = wrap.closest(".post-media, .media-container, .media-preview");
+      if (mediaHost && wrap.parentElement === mediaHost) {
+        mediaHost.insertAdjacentElement("afterend", wrap);
+      }
+      if (settings.autoOpenEmbeds === false) return;
+      if (body.style.display === "none") {
+        body.style.display = "block";
+        bar.textContent = "Hide";
+        wrap.classList.remove("s1p-embed-collapsed");
+      }
+    });
+  }
+
+  function repairCommentImages(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll("img").forEach((img) => {
+      const lazy = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") || img.getAttribute("data-original");
+      if (lazy && (!img.getAttribute("src") || img.getAttribute("src").startsWith("data:"))) {
+        img.setAttribute("src", proxiedAsset(lazy));
+      }
+      const src = img.getAttribute("src") || "";
+      if (src && shouldProxyAsset(unwrapProxy(src) || src) && !src.includes("/proxy?url=")) {
+        img.setAttribute("src", proxiedAsset(src));
+      }
+      if (img.getAttribute("loading") === "lazy") img.setAttribute("loading", "eager");
+    });
+  }
+
   async function enhanceLink(anchor) {
     if (!settings.autoEmbed || seenEmbeds.has(anchor) || anchor.closest(".s1p-embed, .s1p-embed-fallback")) return;
-    const href = unwrapProxy(anchor.getAttribute("href") || anchor.href || "");
+    const href = cleanTweetUrl(unwrapDisqusRedirect(unwrapProxy(anchor.getAttribute("href") || anchor.href || "")));
     if (!href || !looksLikeMedia(href)) return;
     seenEmbeds.add(anchor);
     try {
       const info = await resolveEmbed(href);
       if (!info || !info.ok) return;
+      const comment = anchor.closest(".post, .comment, [data-role='post']") || document;
+      const already = [...comment.querySelectorAll(".s1p-embed")].some((node) => node.getAttribute("data-s1p-embed") === href);
+      if (already) return;
+      const host = anchor.closest(".post-media, .media-container, .media-preview") || anchor;
+      if (host.nextElementSibling && host.nextElementSibling.classList?.contains("s1p-embed")) return;
       if (anchor.nextElementSibling && anchor.nextElementSibling.classList?.contains("s1p-embed")) return;
-      anchor.insertAdjacentElement("afterend", mediaBox(info, href));
+      host.insertAdjacentElement("afterend", mediaBox(info, href));
     } catch {
       /* ignore embed failures */
     }
@@ -545,6 +677,8 @@
     scope.querySelectorAll("a[href]").forEach((anchor) => {
       enhanceLink(anchor);
     });
+    scanDisqusMedia(scope);
+    repairCommentImages(scope);
   }
 
   function authorName(node) {
@@ -657,7 +791,14 @@
       iframe[src*="ads-iframe"], iframe[src*="ads%2Diframe"], iframe[src*="taboola"], .s1p-sponsored-collapsed { display: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }
       img, video { height: auto; }
       .s1p-embed { margin: 8px 0 12px; border: 1px solid #2a3144; border-radius: 12px; overflow: hidden; background: #0d1018; }
-      .s1p-embed-toggle { width: 100%; border: 0; background: #161b27; color: #b6ff3b; font: 600 12px/1.2 -apple-system, sans-serif; padding: 8px 10px; text-align: left; }
+      .s1p-embed-toggle { width: auto; border: 0; background: transparent; color: #2e9fff; font: 700 12px/1.2 -apple-system, sans-serif; padding: 6px 10px; text-align: left; cursor: pointer; }
+      .s1p-disqus-view { color: #2e9fff !important; }
+      .s1p-open-x { display: inline-flex; margin: 8px 10px 10px; min-height: 32px; align-items: center; padding: 0 12px; border-radius: 999px; background: #1d9bf0; color: #fff !important; font: 800 12px/1 -apple-system, sans-serif; text-decoration: none; }
+      .s1p-tweet-card { display: grid; gap: 8px; padding: 12px; background: #121722; color: #eef2e8; }
+      .s1p-tweet-kicker { color: #9ad0ff; font: 800 10px/1.2 -apple-system, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+      .s1p-tweet-author { font: 800 14px/1.3 -apple-system, sans-serif; }
+      .s1p-tweet-text { font: 500 13px/1.4 -apple-system, sans-serif; white-space: pre-wrap; }
+      .s1p-tweet-media { display: block; width: 100%; max-height: 280px; object-fit: cover; }
       .s1p-embed-body iframe, .s1p-embed-body video, .s1p-embed-body img { display: block; width: 100%; max-width: 100%; border: 0; background: #000; }
       .s1p-embed-body iframe { aspect-ratio: 16 / 9; min-height: 220px; }
       .s1p-embed-body img { height: auto; }
@@ -696,7 +837,7 @@
       .s1p-suno-cover { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; background: #0b0e16; }
       .s1p-suno-title { color: #eef2e8; font: 800 13px/1.3 -apple-system, sans-serif; }
       .s1p-suno-player audio, .s1p-suno-embed { width: 100%; }
-      .s1p-suno-embed { min-height: 180px; border: 0; background: #000; }
+      .s1p-suno-embed { display: block; width: 100% !important; max-width: 100%; height: 220px; min-height: 180px; border: 0; background: #000; }
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -708,8 +849,9 @@
       if (!anchor) return;
       const hrefAttr = anchor.getAttribute("href") || "";
       if (!hrefAttr || hrefAttr.startsWith("#") || hrefAttr.toLowerCase().startsWith("javascript:")) return;
-      const raw = unwrapProxy(hrefAttr);
+      const raw = cleanTweetUrl(unwrapDisqusRedirect(unwrapProxy(hrefAttr)));
       if (!raw || raw.startsWith("#") || raw.startsWith("javascript:")) return;
+      if (anchor.classList?.contains("s1p-open-x") || anchor.closest?.(".s1p-open-x")) return;
       const absolute = absolutize(raw);
       if (isTwitterAppTrap(absolute) || isTwitterAppTrap(raw)) {
         event.preventDefault();
@@ -721,6 +863,10 @@
       if (isBrowsable(absolute)) {
         event.preventDefault();
         event.stopPropagation();
+        if (/\/(?:status(?:es)?|i\/status)\/\d+/i.test(absolute) && isTwitterHost(new URL(absolute).hostname.toLowerCase())) {
+          post({ type: "open-external", url: absolute });
+          return;
+        }
         const blank = String(anchor.getAttribute("target") || "").toLowerCase() === "_blank";
         post({
           type: blank || shouldOpenDisqusLoginTab(absolute) || shouldOpenOffArticleTab(absolute) ? "open-tab" : "navigate",
@@ -758,6 +904,7 @@
       Object.assign(settings, data.settings || {});
       applyCompact();
       applyPeopleRules();
+      if (chatFxApi?.setChatFxLoopInterval) chatFxApi.setChatFxLoopInterval(settings.chatFxLoopSec || 10);
       scanEmbeds(document);
       scanAds(document);
       scanChatFx(document);
@@ -819,6 +966,8 @@
         if (node.matches?.('meta[http-equiv]')) stripFrameLocks();
         rewriteDisqusFrames(node);
         scanEmbeds(node);
+        repairCommentImages(node);
+        scanDisqusMedia(node);
         scanAds(node);
         scanChatFx(node);
         scanSecrets(node);
@@ -865,7 +1014,7 @@
           return;
         }
         if (detail.action === "secret") {
-          encryptComposerInPlace(detail.composerId);
+          toggleComposerSecret(detail.composerId);
           return;
         }
         if (detail.action === "meme") {
@@ -1356,18 +1505,57 @@
     }
   }
 
-  async function encryptComposerInPlace(composerId) {
+  async function toggleComposerSecret(composerId) {
     const composer = composerApi?.getComposerById?.(composerId);
     const node = composer?.editor || composerNode();
     const text = composerText(node).trim();
-    if (!node || !text) {
+    if (!node) {
       post({ type: "secret-sheet", text: "", composerId: composer?.id || composerId || "" });
       return;
     }
     if (!secretApi) return;
+    if (composerApi?.applyComposerAction) {
+      const result = await composerApi.applyComposerAction(composer?.id || composerId, "secret", {
+        passphrase: settings.secretPassphrase,
+      }, {
+        encrypt: (plain, passphrase) => secretApi.encryptSecret(plain, passphrase),
+        decrypt: (block, passphrase) => secretApi.decryptSecret(block, passphrase),
+      });
+      post({
+        type: result?.toggled === "off" ? "secret-restored" : "secret-encrypted",
+        composerId: composer?.id || composerId || "",
+      });
+      return;
+    }
+    if (!text) {
+      post({ type: "secret-sheet", text: "", composerId: composer?.id || composerId || "" });
+      return;
+    }
+    const stored = node.dataset?.s1pSecretPlain || "";
+    if (secretApi.isSecretBlock(text) && stored) {
+      setComposerText(node, stored);
+      delete node.dataset.s1pSecretPlain;
+      post({ type: "secret-restored", composerId: composer?.id || composerId || "" });
+      return;
+    }
+    if (secretApi.isSecretBlock(text)) {
+      try {
+        const plain = await secretApi.decryptSecret(text, settings.secretPassphrase);
+        setComposerText(node, plain);
+        post({ type: "secret-restored", composerId: composer?.id || composerId || "" });
+        return;
+      } catch {
+        /* fall through and re-encrypt */
+      }
+    }
+    if (node.dataset) node.dataset.s1pSecretPlain = text;
     const block = await secretApi.encryptSecret(text, settings.secretPassphrase);
     setComposerText(node, block);
     post({ type: "secret-encrypted", composerId: composer?.id || composerId || "" });
+  }
+
+  async function encryptComposerInPlace(composerId) {
+    return toggleComposerSecret(composerId);
   }
 
   function removeFloatingSecretButtons() {
@@ -1432,13 +1620,17 @@
       composerApi = await import("/js/composer-tools.js");
       audioApi = await import("/js/audio-unlock.js");
       sunoApi = await import("/js/suno-player.js");
+      twitterApi = await import("/js/twitter-card.js");
       const style = document.getElementById("s1p-inject-style");
       if (style && chatFxApi.chatFxCss) style.textContent += chatFxApi.chatFxCss();
       if (style && secretApi.secretMessageCss) style.textContent += secretApi.secretMessageCss();
       if (style && superApi.superUpvoteCss) style.textContent += superApi.superUpvoteCss();
       if (style && composerApi.composerToolsCss) style.textContent += composerApi.composerToolsCss();
       if (style && sunoApi.sunoPlayerCss) style.textContent += sunoApi.sunoPlayerCss();
+      if (style && twitterApi.twitterCardCss) style.textContent += twitterApi.twitterCardCss();
       chatFxApi.bindChatFx(document);
+      if (chatFxApi.setChatFxLoopInterval) chatFxApi.setChatFxLoopInterval(settings.chatFxLoopSec || 10);
+      voiceApi.refreshFolderClips?.("/sounds/bob").catch(() => {});
       secretApi.bindSecretMessages(document);
       superApi.bindLongPressReset(document);
       audioApi.bindAudioUnlock(document);

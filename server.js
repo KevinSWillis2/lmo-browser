@@ -13,6 +13,7 @@ import { inferProxyTarget, isAppShellPath } from "./lib/proxy-path.js";
 import { isDisqusLoginUrl, shouldBounceDisqusLogin } from "./lib/disqus-auth.js";
 import { inspectDriveFile, streamDriveMedia } from "./lib/drive.js";
 import { resolveEmbed } from "./lib/embeds.js";
+import { listSoundGroup } from "./lib/sounds.js";
 import { proxyRequest } from "./lib/proxy.js";
 import { getSuperUpvotes, recordSuperUpvote, superUpvoteBackend } from "./lib/super-upvotes.js";
 import { streamSunoMedia } from "./lib/suno.js";
@@ -71,16 +72,26 @@ app.use(
   "/sounds",
   express.static(path.join(__dirname, "public", "sounds"), {
     fallthrough: false,
-    setHeaders(res) {
+    setHeaders(res, filePath) {
       res.setHeader("Accept-Ranges", "bytes");
       res.setHeader("Cache-Control", "public, max-age=86400");
-      res.setHeader("Content-Type", "audio/mpeg");
+      if (String(filePath || "").endsWith(".mp3")) {
+        res.setHeader("Content-Type", "audio/mpeg");
+      }
     },
   })
 );
 
 app.get("/api/classify", (req, res) => {
   res.json(classifyNavigation(String(req.query.url || "")));
+});
+
+app.get("/api/sounds", (req, res) => {
+  try {
+    res.json(listSoundGroup(String(req.query.dir || req.query.group || "/sounds/bob")));
+  } catch (error) {
+    res.status(error.status || 400).json({ ok: false, error: error.message || "Could not list sounds" });
+  }
 });
 
 app.get("/api/drive-meta", async (req, res) => {
