@@ -19,9 +19,20 @@ const DEFAULTS = {
   voiceRules: [],
   voiceEnabled: true,
   chatFxEnabled: true,
+  chatFxLoopSec: 10,
+  autoOpenEmbeds: null,
   secretPassphrase: "",
   removeAds: false,
 };
+
+export function defaultAutoOpenEmbeds(width = globalThis.innerWidth || 390) {
+  return Number(width) <= 820;
+}
+
+export function resolvedAutoOpenEmbeds(state, width) {
+  if (state?.autoOpenEmbeds === true || state?.autoOpenEmbeds === false) return state.autoOpenEmbeds;
+  return defaultAutoOpenEmbeds(width);
+}
 
 export function loadState() {
   try {

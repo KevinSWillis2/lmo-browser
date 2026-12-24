@@ -499,7 +499,7 @@ function panelHtml() {
       ).join("")}
     </div>
     <div class="s1p-fx-preview" data-s1p-fx-preview>Pick an effect to preview it here.</div>
-    <button type="button" data-s1p-action="secret">Secret Message</button>
+    <button type="button" data-s1p-action="secret" data-s1p-secret-toggle>Secret Message</button>
     <button type="button" data-s1p-action="meme">Meme / snippet</button>
     <div class="s1p-lmo-fx-prompt hidden" data-s1p-fx-prompt hidden>
       <label class="s1p-lmo-fx-label" data-s1p-fx-label>Text for effect…</label>
@@ -584,10 +584,31 @@ export function applyComposerAction(composerId, action, payload = {}, helpers = 
     return { ...wrapped, composerId: composer.id };
   }
   if (action === "secret") {
+    const current = composerText(editor);
+    const storedPlain = editor.dataset?.s1pSecretPlain || composer.secretPlain || "";
+    const looksEncrypted = /\[\[SH1T:v1:[A-Za-z0-9_-]+\]\]/.test(current);
+    if (looksEncrypted && storedPlain) {
+      setComposerText(editor, storedPlain);
+      if (editor.dataset) delete editor.dataset.s1pSecretPlain;
+      composer.secretPlain = "";
+      composer.secretOn = false;
+      return { ok: true, composerId: composer.id, toggled: "off", text: storedPlain };
+    }
+    if (looksEncrypted && typeof helpers.decrypt === "function") {
+      return Promise.resolve(helpers.decrypt(current, payload.passphrase || "")).then((plain) => {
+        setComposerText(editor, plain);
+        composer.secretOn = false;
+        return { ok: true, composerId: composer.id, toggled: "off", text: plain };
+      });
+    }
     if (typeof helpers.encrypt === "function") {
-      return Promise.resolve(helpers.encrypt(composerText(editor), payload.passphrase || "")).then((block) => {
+      const plain = current;
+      return Promise.resolve(helpers.encrypt(plain, payload.passphrase || "")).then((block) => {
+        composer.secretPlain = plain;
+        composer.secretOn = true;
+        if (editor.dataset) editor.dataset.s1pSecretPlain = plain;
         setComposerText(editor, block);
-        return { ok: true, composerId: composer.id, block };
+        return { ok: true, composerId: composer.id, toggled: "on", block };
       });
     }
     return { ok: false, reason: "missing-encrypt", composerId: composer.id };
@@ -651,7 +672,11 @@ function openPanel(button, composerId, handlers) {
       return;
     }
     handlers.onAction?.({ action, composerId });
-    if (action !== "drive" && action !== "meme") closePanels(doc);
+    if (action === "secret") {
+      const composer = getComposerById(composerId);
+      actionBtn.textContent = composer?.secretOn ? "Undo Secret Message" : "Secret Message";
+    }
+    if (action !== "drive" && action !== "meme" && action !== "secret") closePanels(doc);
   });
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;

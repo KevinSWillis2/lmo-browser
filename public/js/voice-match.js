@@ -1,133 +1,88 @@
-export const DEFAULT_VOICE_RULES = [
-  {
-    id: "bob-hothman",
-    label: "eBob / Hothman",
-    aliases: [
-      "ebob",
-      "e bob",
-      "ebob junior",
-      "bob junior",
-      "meteor bob",
-      "meteor bob junior",
-      "doom bob",
-      "*bob*",
-      "*bob junior",
-      "bob",
-      "dennis hothman",
-      "hothman",
-    ],
-    upvote: {
-      clips: [
-        "/sounds/bob-up-1.mp3",
-        "/sounds/bob-up-2.mp3",
-        "/sounds/bob-up-3.mp3",
-        "/sounds/bob-up-4.mp3",
-        "/sounds/bob-up-5.mp3",
-        "/sounds/bob-up-6.mp3",
-        "/sounds/bob-up-7.mp3",
-        "/sounds/bob-up-8.mp3",
-      ],
-      speech: ["Ooh!", "Aah, thank you!", "Mmm!", "Ooh, nice!", "Well, hello there.", "Mmm, thank you!", "Ooh, cheeky!", "Aah, you are sweet."],
-      speechVoice: "female",
-    },
-    downvote: {
-      clips: ["/sounds/bob-down-1.mp3", "/sounds/bob-down-2.mp3"],
-      speech: [
-        "Are you sure you don't want to reconsider that downvote?",
-        "Your downvote hurts a real person. Is that really what you want to do?",
-      ],
-      speechVoice: "female",
-      alternate: true,
-    },
-  },
-  {
-    id: "yancy",
-    label: "Yancy / Sir Yancelot",
-    aliases: ["yancy", "sir yancelot", "yancelot"],
-    upvote: {
-      clips: ["/sounds/yancy-up.mp3"],
-      speech: ["Indubitably."],
-      speechVoice: "british",
-    },
-  },
-  {
-    id: "manimal",
-    label: "Manimal",
-    aliases: ["manimal"],
-    upvote: {
-      clips: ["/sounds/manimal-up.mp3"],
-      speech: ["Thanks, I'm already rich and incredibly handsome, but I'll take it."],
-      speechVoice: "deep",
-    },
-  },
-  {
-    id: "dom",
-    label: "Dom",
-    aliases: ["dom"],
-    upvote: {
-      clips: ["/sounds/dom-up.mp3"],
-      speech: ["Thanks, but I still hate you."],
-      speechVoice: "deadpan",
-    },
-  },
-  {
-    id: "dc",
-    label: "DC / Dank Cthulhu",
-    aliases: ["dc", "d.c.", "dank cthulhu", "dank cthulu", "dankcthulhu", "banned as dc", "banned as dank cthulhu"],
-    upvote: {
-      clips: ["/sounds/dc-up.mp3"],
-      speech: ["Thanks, but your praise is meaningless."],
-      speechVoice: "dry",
-    },
-  },
-  {
-    id: "unavailable",
-    label: "Content Unavailable",
-    aliases: ["content unavailable"],
-    upvote: {
-      clips: ["/sounds/unavailable-up.mp3"],
-      speech: ["What part of unavailable do you not understand?"],
-      speechVoice: "sarcastic",
-    },
-  },
-  {
-    id: "rathtar",
-    label: "Rathtars / Necron",
-    aliases: [
-      "hauling them rathtars",
-      "rowdy roddy rathtars",
-      "rathtars",
-      "rathtar",
-      "necron",
-    ],
-    upvote: {
-      clips: ["/sounds/rathtar-up.mp3"],
-      speech: ["Aye Carumba!"],
-      speechVoice: "energetic",
-    },
-  },
+import { DEFAULT_VOICE_RULES } from "./voice-map.js";
+
+export { DEFAULT_VOICE_RULES };
+
+const LEET = {
+  "0": "o",
+  "1": "i",
+  "3": "e",
+  "4": "a",
+  "5": "s",
+  "7": "t",
+  "@": "a",
+  $: "s",
+  "!": "i",
+};
+
+const NAME_ALIASES = [
+  [/aircanaut/g, "arcanaut"],
+  [/ircanaut/g, "arcanaut"],
+  [/tyrannosaurus/g, "tyranosaurus"],
 ];
 
 export function normalizeName(value) {
   return String(value || "")
     .toLowerCase()
-    .replace(/[_./]+/g, " ")
-    .replace(/[^a-z0-9*\s]/g, " ")
+    .replace(/[_./\\-]+/g, " ")
+    .replace(/[^a-z0-9*\s@$]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function aliasMatches(name, alias) {
+export function compactName(value) {
+  let compact = String(value || "")
+    .toLowerCase()
+    .split("")
+    .map((ch) => LEET[ch] || ch)
+    .join("")
+    .replace(/[^a-z0-9]+/g, "");
+  for (const [pattern, replacement] of NAME_ALIASES) {
+    compact = compact.replace(pattern, replacement);
+  }
+  return compact;
+}
+
+function nameTokens(value) {
+  return normalizeName(value)
+    .split(" ")
+    .map((token) => compactName(token))
+    .filter(Boolean);
+}
+
+function isBobWordName(name) {
+  const tokens = nameTokens(name);
+  if (tokens.some((token) => /^(e?bob)(?!cat|bin|white)/.test(token))) return true;
+  const compact = compactName(name);
+  if (compact.includes("hothman")) return true;
+  if (compact.includes("bobcat") || compact.includes("bobbin") || compact.includes("bobwhite")) return false;
+  return /(?:^|[^a-z])e?bob/.test(normalizeName(name).replace(/\s+/g, "")) && !/bobcat|bobbin|bobwhite/.test(compact);
+}
+
+function aliasMatches(name, alias, rule) {
   const hay = normalizeName(name);
   const needle = normalizeName(alias);
-  if (!hay || !needle) return false;
-  if (hay === needle) return true;
+  const hayCompact = compactName(name);
+  const needleCompact = compactName(alias);
+  if (!hayCompact || !needleCompact) return false;
+  if (hay === needle || hayCompact === needleCompact) return true;
+
+  if (rule?.match === "bob-word" || needleCompact === "bob" || needleCompact === "ebob") {
+    return isBobWordName(name);
+  }
+
+  if (rule?.id === "arcanaut" || needleCompact.includes("arcanaut")) {
+    return hayCompact.includes("arcanaut");
+  }
+
+  if (rule?.match === "contains" && needleCompact.length >= 6) {
+    return hayCompact.includes(needleCompact);
+  }
+
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, "\\*?");
   const re = new RegExp(`(?:^|\\s|\\*)${escaped}(?:$|\\s|\\*)`, "i");
   if (re.test(hay) || re.test(` ${hay} `)) return true;
-  if (needle.includes("bob") && /\*?e?\s*bob(?:\s+junior)?\*?/.test(hay)) return true;
-  if (needle === "bob" && /(?:^|[\s*])bob(?:\s+junior)?(?:$|[\s*])/.test(hay)) return true;
-  return hay.includes(needle) && needle.length >= 4;
+  if (needleCompact.length >= 4 && hayCompact.includes(needleCompact)) return true;
+  return false;
 }
 
 export function mergedVoiceRules(customRules = []) {
@@ -141,12 +96,20 @@ export function matchVoiceRule(name, customRules = []) {
   let bestLen = -1;
   for (const rule of rules) {
     for (const alias of rule.aliases || []) {
-      if (!aliasMatches(name, alias)) continue;
-      const len = normalizeName(alias).length;
+      if (!aliasMatches(name, alias, rule)) continue;
+      const len = Math.max(normalizeName(alias).length, compactName(alias).length);
       if (len > bestLen) {
         best = rule;
         bestLen = len;
       }
+    }
+    if (rule.match === "bob-word" && isBobWordName(name) && bestLen < 3) {
+      best = rule;
+      bestLen = 3;
+    }
+    if (rule.id === "arcanaut" && compactName(name).includes("arcanaut") && bestLen < 8) {
+      best = rule;
+      bestLen = 8;
     }
   }
   return best;
@@ -156,11 +119,38 @@ const playState = {
   downIndex: 0,
 };
 
+const folderClipCache = new Map();
+
+export function setFolderClips(dir, clips) {
+  if (!dir) return;
+  folderClipCache.set(dir, Array.isArray(clips) ? clips.filter(Boolean) : []);
+}
+
+export function clipsForPack(pack = {}) {
+  const listed = pack.clipDir ? folderClipCache.get(pack.clipDir) : null;
+  if (listed && listed.length) return listed;
+  return pack.clips || [];
+}
+
+export async function refreshFolderClips(dir = "/sounds/bob") {
+  try {
+    const response = await fetch(`/api/sounds?dir=${encodeURIComponent(dir)}`);
+    const data = await response.json();
+    if (data?.ok && Array.isArray(data.clips) && data.clips.length) {
+      setFolderClips(dir, data.clips);
+      return data.clips;
+    }
+  } catch {
+    /* keep bundled fallback clips */
+  }
+  return folderClipCache.get(dir) || [];
+}
+
 export function pickVoiceAction(rule, direction = "up") {
   if (!rule) return null;
   const pack = direction === "down" ? rule.downvote : rule.upvote;
-  if (!pack || (!(pack.clips || []).length && !(pack.speech || []).length)) return null;
-  const clips = pack.clips || [];
+  const clips = clipsForPack(pack || {});
+  if (!pack || (!clips.length && !(pack.speech || []).length)) return null;
   const speech = pack.speech || [];
   let index = 0;
   if (pack.alternate) {
@@ -200,7 +190,6 @@ export function speakFallback(text, hint = "female") {
   if (voice) utterance.voice = voice;
   utterance.rate = hint === "deadpan" || hint === "dry" ? 0.92 : 1.02;
   utterance.pitch = hint === "deep" || hint === "dry" ? 0.7 : hint === "female" ? 1.15 : 1;
-  globalThis.speechSynthesis.cancel();
   globalThis.speechSynthesis.speak(utterance);
   return true;
 }
@@ -259,4 +248,13 @@ export function voteDirectionFromEvent(event) {
   if (/down.?vote|vote.?down|downvote|vote-down|thumbs.?down/.test(blob)) return { direction: "down", target };
   if (/up.?vote|vote.?up|upvote|vote-up|thumbs.?up/.test(blob)) return { direction: "up", target };
   return null;
+}
+
+export function allMappedClips(customRules = []) {
+  const clips = [];
+  for (const rule of mergedVoiceRules(customRules)) {
+    for (const clip of clipsForPack(rule.upvote || {})) clips.push({ rule, clip, direction: "up" });
+    for (const clip of clipsForPack(rule.downvote || {})) clips.push({ rule, clip, direction: "down" });
+  }
+  return clips;
 }

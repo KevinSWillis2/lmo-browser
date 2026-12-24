@@ -1,4 +1,4 @@
-const CACHE = "sh1tp0st3r-shell-v18";
+const CACHE = "sh1tp0st3r-shell-v19";
 const SHELL = [
   "/",
   "/index.html",
@@ -8,6 +8,8 @@ const SHELL = [
   "/js/drive.js",
   "/js/chat-fx.js",
   "/js/voice-match.js",
+  "/js/voice-map.js",
+  "/js/twitter-card.js",
   "/js/secret-message.js",
   "/js/super-upvote.js",
   "/js/tabs.js",

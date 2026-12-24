@@ -481,11 +481,24 @@ body.compact .panel { font-size: 14px; }
   font-weight: 800;
 }
 
-.s1p-secret, .secret-preview .s1p-secret { display: block; margin: 6px 0; padding: 7px 9px; border-radius: 8px; background: rgba(75, 29, 122, 0.22); border: 1px solid #4b1d7a; color: #7c3aed; font: 12.5px/1.25 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: -0.02em; }
-.s1p-secret-flag { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px; padding: 0; border: 0; background: transparent; color: #c4b5fd; font: 800 10px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; cursor: pointer; }
-.s1p-secret-body { color: #7c3aed; white-space: pre-wrap; word-break: break-word; }
-.s1p-secret-raw { color: #a78bfa; word-break: break-all; }
+.s1p-secret, .secret-preview .s1p-secret { display: block; margin: 6px 0; padding: 7px 9px; border-radius: 8px; background: rgba(88, 28, 135, 0.42); border: 1px solid #c084fc; color: #e9d5ff; font: 13px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: -0.02em; }
+.s1p-secret-flag { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px; padding: 0; border: 0; background: transparent; color: #ddd6fe; font: 800 10px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; cursor: pointer; }
+.s1p-secret-body, .s1p-secret-body * { color: #e9d5ff !important; white-space: pre-wrap; word-break: break-word; font-weight: 700; }
+.s1p-secret-raw { color: #ddd6fe !important; word-break: break-all; }
 .secret-preview { margin-top: 8px; }
+.embed-preview .s1p-tweet-card, .embed-preview .s1p-suno-player, .embed-preview .s1p-suno-embed { margin-top: 8px; max-width: 100%; }
+.embed-preview iframe,
+.embed-preview .s1p-suno-embed,
+.panel .embed-preview iframe {
+  position: static !important;
+  inset: auto !important;
+  display: block;
+  width: 100% !important;
+  height: 220px !important;
+  max-width: 100%;
+  border: 0;
+}
+.embed-preview .s1p-open-x { display: inline-flex; margin-top: 8px; min-height: 34px; align-items: center; padding: 0 12px; border-radius: 999px; background: #1d9bf0; color: #fff; font-weight: 800; text-decoration: none; }
 
 .s1p-fx { display: inline-block; position: relative; transform: translateZ(0); will-change: transform, opacity, filter; cursor: pointer; }
 .s1p-fx-play.s1p-fx-boom { animation: s1p-boom .72s cubic-bezier(.2,1.4,.3,1) both; }

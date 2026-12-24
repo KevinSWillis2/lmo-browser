@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalFxTag, hasChatFx, parseChatFx, renderChatFxHtml, wrapChatFx } from "../public/js/chat-fx.js";
+import { canonicalFxTag, clampFxLoopSec, hasChatFx, parseChatFx, renderChatFxHtml, wrapChatFx } from "../public/js/chat-fx.js";
 
 test("parses chat fx markup and aliases", () => {
   const parts = parseChatFx("hi {boom}slam{/} and {throbbing}pulse{/throbbing} {spoiler}secret{/} {melt}cope{/melting}");
@@ -16,5 +16,8 @@ test("parses chat fx markup and aliases", () => {
   assert.equal(hasChatFx("plain"), false);
   assert.equal(hasChatFx("{melt}cope{/}"), true);
   assert.match(renderChatFxHtml("{boom}slam{/}"), /s1p-fx-boom/);
+  assert.equal(clampFxLoopSec(10), 10);
+  assert.equal(clampFxLoopSec(0), 1);
+  assert.equal(clampFxLoopSec(99), 60);
 });
 

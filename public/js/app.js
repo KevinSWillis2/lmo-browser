@@ -13,8 +13,8 @@ import {
   mediaKindFromName,
   uploadDriveFile,
 } from "./drive.js";
-import { loadState, saveState, uid } from "./storage.js";
-import { bindChatFx, renderChatFxHtml, wrapChatFx } from "./chat-fx.js";
+import { loadState, resolvedAutoOpenEmbeds, saveState, uid } from "./storage.js";
+import { bindChatFx, renderChatFxHtml, setChatFxLoopInterval, wrapChatFx } from "./chat-fx.js";
 import {
   bindSecretMessages,
   decryptSecret,
@@ -28,8 +28,11 @@ import {
   mergedVoiceRules,
   pickVoiceAction,
   playVoiceAction,
+  refreshFolderClips,
+  DEFAULT_VOICE_RULES,
 } from "./voice-match.js";
-import { bindAudioUnlock, toolsTestAction, unlockAudio } from "./audio-unlock.js";
+import { bindAudioUnlock, preloadClips, toolsTestAction, unlockAudio } from "./audio-unlock.js";
+import { renderTwitterCardHtml, twitterCardCss } from "./twitter-card.js";
 import { isBrowsableUrl, isDisqusHost, hostFromUrl } from "./hosts.js";
 import {
   createBlockedNotice,
@@ -328,7 +331,9 @@ function sendSettings() {
       highlights: state.highlights,
       mutes: state.mutes,
       autoEmbed: true,
+      autoOpenEmbeds: resolvedAutoOpenEmbeds(state),
       chatFxEnabled: state.chatFxEnabled !== false,
+      chatFxLoopSec: Number(state.chatFxLoopSec) || 10,
       voiceEnabled: state.voiceEnabled !== false,
       voiceRules: state.voiceRules || [],
       secretPassphrase: state.secretPassphrase || "",
@@ -439,6 +444,9 @@ function renderEmbedPreview(info, url) {
     return `<div class="drive-player">${driveBadgeHtml()}<strong>${escapeHtml(info.filename || info.title || "Image")}</strong>
       <img alt="${escapeAttr(info.filename || "Drive image")}" src="${escapeAttr(info.streamUrl || info.embedUrl)}">
       <p class="muted">${escapeHtml(info.shareUrl || url)}</p></div>`;
+  }
+  if (info.provider === "twitter") {
+    return renderTwitterCardHtml(info, url);
   }
   if (info.direct && (info.provider === "image" || info.provider === "gif")) {
     return `<img alt="" src="${escapeAttr(info.embedUrl)}">`;
@@ -616,7 +624,7 @@ function renderTools() {
     </div>
     <div class="toolblock">
       <h2>Chat FX composer</h2>
-      <p class="muted">Wrap Disqus text in tags like {boom}Absolute cinema{/}. Select text in a comment, or type the phrase in the LMO popover. Tap the preview to replay the animation.</p>
+      <p class="muted">Wrap Disqus text in tags like {boom}Absolute cinema{/}. Animations replay every ${Number(state.chatFxLoopSec) || 10}s. Select text in a comment, or type the phrase in the LMO popover. Tap the preview to replay the animation.</p>
       <textarea id="fx-input" rows="3" placeholder="Type a shitpost...">{boom}Absolute cinema{/}</textarea>
       <div class="fx-buttons" id="fx-buttons">
         ${["boom", "throb", "melt", "flip", "shake", "rainbow", "confetti", "spoiler"]
@@ -671,6 +679,9 @@ function renderTools() {
       <label class="row"><input id="compact-toggle" type="checkbox" ${state.compact ? "checked" : ""}> Compact dark / shitpost mode</label>
       <label class="row"><input id="reader-toggle" type="checkbox" ${state.readerPreferred ? "checked" : ""}> Prefer LMO article + Disqus viewer</label>
       <label class="row"><input id="remove-ads-toggle" type="checkbox" ${state.removeAds ? "checked" : ""}> Remove Ads</label>
+      <label class="row"><input id="auto-open-embeds" type="checkbox" ${resolvedAutoOpenEmbeds(state) ? "checked" : ""}> Auto-open embeds</label>
+      <label class="muted" for="fx-loop-sec">Chat FX replay every <span id="fx-loop-label">${Number(state.chatFxLoopSec) || 10}</span>s</label>
+      <input id="fx-loop-sec" type="range" min="1" max="60" step="1" value="${Number(state.chatFxLoopSec) || 10}">
       <div class="actions">
         <button type="button" id="jump-tools">Jump to newest</button>
         <button type="button" id="reader-now">Open reader view</button>
@@ -739,6 +750,19 @@ function renderTools() {
     persistRemoveAdsCookie();
     sendSettings();
     if (nav.current) navigate(nav.current, { push: false, reload: true });
+  };
+  document.getElementById("auto-open-embeds").onchange = (event) => {
+    state.autoOpenEmbeds = event.target.checked;
+    persist();
+    sendSettings();
+  };
+  document.getElementById("fx-loop-sec").oninput = (event) => {
+    state.chatFxLoopSec = Number(event.target.value) || 10;
+    const label = document.getElementById("fx-loop-label");
+    if (label) label.textContent = String(state.chatFxLoopSec);
+    persist();
+    setChatFxLoopInterval(state.chatFxLoopSec);
+    sendSettings();
   };
   document.getElementById("jump-tools").onclick = jumpNewest;
   document.getElementById("reader-now").onclick = () => {
@@ -879,6 +903,13 @@ async function refreshSharedSuperBoard() {
 function wireVoiceTools() {
   const rules = mergedVoiceRules(state.voiceRules);
   document.getElementById("sound-grid").innerHTML = rules.map(clipButtons).join("");
+  refreshFolderClips("/sounds/bob").then((clips) => {
+    const bob = rules.find((rule) => rule.id === "bob-hothman");
+    if (bob && clips.length) bob.upvote.clips = clips;
+    const grid = document.getElementById("sound-grid");
+    if (grid) grid.innerHTML = mergedVoiceRules(state.voiceRules).map(clipButtons).join("");
+    preloadClips(mergedVoiceRules(state.voiceRules).flatMap((rule) => [...(rule.upvote?.clips || []), ...(rule.downvote?.clips || [])])).catch(() => {});
+  });
   if (!document.getElementById("s1p-super-style")) {
     const style = document.createElement("style");
     style.id = "s1p-super-style";
@@ -1830,6 +1861,9 @@ window.addEventListener("message", (event) => {
     else navigate(data.url);
   }
   if (data.type === "open-tab" && data.url) openInNewTab(data.url);
+  if (data.type === "open-external" && data.url) {
+    window.open(data.url, "_blank", "noopener,noreferrer");
+  }
   if ((data.type === "blocked" || data.type === "blocked-frame") && data.url) {
     showBlockedNotice(data.url, { background: data.background !== false || data.type === "blocked-frame" });
   }
@@ -1883,7 +1917,7 @@ window.addEventListener("message", (event) => {
 if (!document.getElementById("s1p-suno-style")) {
   const sunoStyle = document.createElement("style");
   sunoStyle.id = "s1p-suno-style";
-  sunoStyle.textContent = sunoPlayerCss();
+  sunoStyle.textContent = `${sunoPlayerCss()}\n${twitterCardCss()}`;
   document.head.appendChild(sunoStyle);
 }
 
@@ -1944,6 +1978,17 @@ function maybeHandleAutoLoginChallenge(detail = {}) {
 
 patchShellPostMessage();
 bindAudioUnlock(document);
+bindChatFx(document);
+setChatFxLoopInterval(state.chatFxLoopSec || 10);
+refreshFolderClips("/sounds/bob")
+  .then((clips) => {
+    const bob = DEFAULT_VOICE_RULES.find((rule) => rule.id === "bob-hothman");
+    if (bob && clips.length) bob.upvote.clips = clips;
+    return preloadClips(
+      DEFAULT_VOICE_RULES.flatMap((rule) => [...(rule.upvote?.clips || []), ...(rule.downvote?.clips || [])])
+    );
+  })
+  .catch(() => {});
 persist();
 persistRemoveAdsCookie();
 setupRefresh();

@@ -42,6 +42,6 @@ test("detects Disqus upvote and downvote buttons for matched commenters", () => 
   assert.equal(name, "Meteor Bob Junior");
   const rule = matchVoiceRule(name);
   assert.equal(rule.id, "bob-hothman");
-  assert.match(pickVoiceAction(rule, "up").clip, /\/sounds\/bob-up-/);
+  assert.match(pickVoiceAction(rule, "up").clip, /\/sounds\/bob\//);
   assert.match(pickVoiceAction(rule, "down").clip, /\/sounds\/bob-down-/);
 });
