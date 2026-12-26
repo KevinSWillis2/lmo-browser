@@ -1,9 +1,11 @@
+import { LMO_HOME } from "./hosts.js";
+
 export const MAX_TABS = 12;
 
 export function createTab({ id, url, title = "", openerId = null } = {}) {
   return {
     id,
-    url: url || "https://lastmovieoutpost.com/",
+    url: url || LMO_HOME,
     title: title || url || "New tab",
     openerId,
     stack: url ? [url] : [],
@@ -14,7 +16,7 @@ export function createTab({ id, url, title = "", openerId = null } = {}) {
   };
 }
 
-export function createTabState(homeUrl = "https://lastmovieoutpost.com/") {
+export function createTabState(homeUrl = LMO_HOME) {
   const first = createTab({ id: "tab-1", url: homeUrl, title: "Last Movie Outpost" });
   return {
     tabs: [first],

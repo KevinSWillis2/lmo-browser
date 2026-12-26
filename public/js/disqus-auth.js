@@ -100,5 +100,5 @@ export function pickLoginReturnUrl(candidates = []) {
       return candidate;
     }
   }
-  return "https://lastmovieoutpost.com/";
+  return "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/";
 }

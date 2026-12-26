@@ -33,7 +33,7 @@ import {
 } from "./voice-match.js";
 import { bindAudioUnlock, preloadClips, toolsTestAction, unlockAudio } from "./audio-unlock.js";
 import { renderTwitterCardHtml, twitterCardCss } from "./twitter-card.js";
-import { isBrowsableUrl, isDisqusHost, hostFromUrl } from "./hosts.js";
+import { isBrowsableUrl, isDisqusHost, hostFromUrl, LMO_HOME } from "./hosts.js";
 import {
   createBlockedNotice,
   isDomainLockedDocument,
@@ -85,7 +85,6 @@ import {
   twitterIntentToHttps,
 } from "./nav-url.js";
 
-const LMO_HOME = "https://lastmovieoutpost.com/";
 const DISQUS_FORUM = "https://disqus.com/home/forum/lastmovieoutpost/";
 
 const els = {

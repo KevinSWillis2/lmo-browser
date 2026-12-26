@@ -1,4 +1,5 @@
 const LMO_SUFFIXES = ["lastmovieoutpost.com"];
+export const LMO_HOME = "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/";
 const DISQUS_SUFFIXES = ["disqus.com", "disq.us"];
 const SOCIAL_BROWSE_SUFFIXES = [
   "rumble.com",

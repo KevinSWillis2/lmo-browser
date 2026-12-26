@@ -38,6 +38,14 @@ test("restores the last safe page instead of looping through blocked history", (
     }),
     "https://lastmovieoutpost.com/"
   );
+  assert.equal(
+    restoreTargetAfterBlock({
+      currentUrl: "https://evil.example/ad",
+      stack: [],
+      index: -1,
+    }),
+    "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/"
+  );
   assert.equal(shouldReloadAfterBlockedFrame({ restoring: true, currentUrl: stack[0] }), false);
   assert.equal(shouldIgnoreBackgroundBlock({ source: "iframe" }), true);
   assert.match(createBlockedNotice("https://evil.example/ad", { background: true }), /Stayed on this page/);

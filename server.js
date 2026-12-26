@@ -238,7 +238,7 @@ app.get("/api/disqus/bounce", (req, res) => {
 
 app.get("/api/reader", async (req, res) => {
   try {
-    const article = await fetchReaderArticle(String(req.query.url || "https://lastmovieoutpost.com/"));
+    const article = await fetchReaderArticle(String(req.query.url || "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/"));
     if (req.query.format === "json") {
       res.json({ ok: true, article });
       return;

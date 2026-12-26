@@ -51,5 +51,15 @@ test("inject removes the floating Secret Message pill and keeps sponsored ads fr
   assert.match(inject, /collapseSponsoredSlots/);
   assert.match(inject, /visualViewport/);
   assert.doesNotMatch(inject, /iframe\[title\*="Disqus"\] \{ min-height: 72vh/);
+  assert.match(inject, /syncDisqusThreadFrames/);
+  assert.match(inject, /s1p-disqus-embed/);
+});
+
+test("app opens on the Tubby hamburger testing thread", async () => {
+  const app = await readFile(new URL("../public/js/app.js", import.meta.url), "utf8");
+  const hosts = await readFile(new URL("../public/js/hosts.js", import.meta.url), "utf8");
+  assert.match(hosts, /tubbys-hamburger-restaurant/);
+  assert.match(app, /import \{ isBrowsableUrl, isDisqusHost, hostFromUrl, LMO_HOME \} from "\.\/hosts\.js"/);
+  assert.match(app, /navigate\(LMO_HOME/);
 });
 
