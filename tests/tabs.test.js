@@ -10,6 +10,7 @@ import {
   switchTab,
   tabCountLabel,
 } from "../public/js/tabs.js";
+import { LMO_HOME } from "../public/js/hosts.js";
 
 test("opens, switches, and closes in-app tabs", () => {
   const state = createTabState("https://lastmovieoutpost.com/");
@@ -42,4 +43,10 @@ test("refuses to close the last remaining tab", () => {
   const state = createTabState();
   closeTab(state, state.activeId);
   assert.equal(state.tabs.length, 1);
+});
+
+test("opens new sessions on the Tubby's testing thread", () => {
+  const state = createTabState();
+  assert.equal(getActiveTab(state).url, LMO_HOME);
+  assert.equal(LMO_HOME, "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/");
 });

@@ -29,6 +29,9 @@
   let audioApi = null;
   let sunoApi = null;
   let twitterApi = null;
+  let disqusFrameApi = null;
+  let disqusFrameSyncTimer = 0;
+  let disqusFramePoll = 0;
 
   const seenEmbeds = new WeakSet();
 
@@ -776,18 +779,39 @@
     });
   }
 
+  function isDisqusCommentsPage() {
+    const logical = currentLogicalUrl();
+    return /(?:disqus\.com)?\/embed\/comments/i.test(`${logical} ${location.pathname}`) || /embed%2Fcomments/i.test(logical);
+  }
+
   function injectStyles() {
     if (document.getElementById("s1p-inject-style")) return;
     const style = document.createElement("style");
     style.id = "s1p-inject-style";
+    const pageOverflowCss = isDisqusCommentsPage()
+      ? `html, body, html.s1p-disqus-embed, html.s1p-disqus-embed body {
+        max-width: 100% !important;
+        overflow: visible !important;
+        overflow-x: visible !important;
+        overflow-y: visible !important;
+        height: auto !important;
+        max-height: none !important;
+        position: static !important;
+      }`
+      : `html, body { max-width: 100% !important; overflow-x: hidden !important; }`;
     style.textContent = `
-      html, body { max-width: 100% !important; overflow-x: hidden !important; }
+      ${pageOverflowCss}
       body.home-drawer .viewport, body.home-drawer .container-page .viewport {
         visibility: visible !important;
         opacity: 1 !important;
       }
       img, video, iframe, table, .wp-block-image, .entry-content { max-width: 100% !important; }
-      iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe[src*="disqus.com%2Fembed%2Fcomments"] { min-height: 72vh !important; width: 100% !important; }
+      iframe[src*="embed%2Fcomments"], iframe[src*="disqus.com/embed"], iframe[src*="disqus.com%2Fembed%2Fcomments"], iframe.disqus, iframe[title="Disqus comments"] {
+        min-height: 240px !important;
+        width: 100% !important;
+        max-height: none !important;
+        overflow: hidden !important;
+      }
       iframe[src*="ads-iframe"], iframe[src*="ads%2Diframe"], iframe[src*="taboola"], .s1p-sponsored-collapsed { display: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }
       img, video { height: auto; }
       .s1p-embed { margin: 8px 0 12px; border: 1px solid #2a3144; border-radius: 12px; overflow: hidden; background: #0d1018; }
@@ -897,6 +921,124 @@
     true
   );
 
+  function fallbackIsDisqusCommentsFrame(frame) {
+    if (!frame || String(frame.tagName || "").toLowerCase() !== "iframe") return false;
+    const blob = `${frame.id || ""} ${frame.title || ""} ${frame.className || ""} ${frame.getAttribute?.("src") || frame.src || ""}`;
+    if (/ads-iframe|ads%2Diframe|taboola/i.test(blob)) return false;
+    return /embed(?:%2F|\/)comments|disqus\.com(?:%2F|\/)embed|iframe\.disqus|Disqus comments/i.test(blob) || (/^dsq-app/i.test(frame.id || "") && /disqus/i.test(blob));
+  }
+
+  function reportDisqusEmbedHeight() {
+    if (!isDisqusCommentsPage()) return;
+    disqusFrameApi?.unlockDisqusEmbedDocument?.(document);
+    const height = disqusFrameApi?.measureDocumentHeight?.(document) || Math.ceil(Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0));
+    if (height < 80) return;
+    const payload = { source: "sh1tp0st3r-inject", type: "disqus-embed-height", height };
+    try {
+      window.parent?.postMessage(payload, "*");
+    } catch {
+      /* parent can be unavailable */
+    }
+    try {
+      if (window.top && window.top !== window.parent) window.top.postMessage(payload, "*");
+    } catch {
+      /* top can be unavailable */
+    }
+  }
+
+  function syncDisqusThreadFrames(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    if (disqusFrameApi?.syncDisqusCommentsFrames) {
+      disqusFrameApi.syncDisqusCommentsFrames(scope);
+    } else {
+      scope.querySelectorAll?.("iframe").forEach((frame) => {
+        if (!fallbackIsDisqusCommentsFrame(frame)) return;
+        try {
+          const doc = frame.contentDocument;
+          const height = Math.ceil(Math.max(doc?.documentElement?.scrollHeight || 0, doc?.body?.scrollHeight || 0));
+          if (height >= 160) {
+            frame.style.setProperty("height", `${height}px`, "important");
+            frame.style.setProperty("min-height", `${height}px`, "important");
+            frame.style.setProperty("max-height", "none", "important");
+          }
+        } catch {
+          /* frame still loading */
+        }
+      });
+    }
+    reportDisqusEmbedHeight();
+  }
+
+  function scheduleDisqusFrameSync() {
+    if (disqusFrameSyncTimer) return;
+    disqusFrameSyncTimer = window.setTimeout(() => {
+      disqusFrameSyncTimer = 0;
+      syncDisqusThreadFrames(document);
+    }, 50);
+  }
+
+  function bindDisqusThreadSync() {
+    if (window.__s1pDisqusFrameBound) {
+      scheduleDisqusFrameSync();
+      return;
+    }
+    window.__s1pDisqusFrameBound = true;
+    if (isDisqusCommentsPage()) {
+      document.documentElement.classList.add("s1p-disqus-embed");
+      disqusFrameApi?.unlockDisqusEmbedDocument?.(document);
+      const report = () => {
+        disqusFrameApi?.unlockDisqusEmbedDocument?.(document);
+        reportDisqusEmbedHeight();
+      };
+      let embedReportTimer = 0;
+      const scheduleReport = () => {
+        if (embedReportTimer) return;
+        embedReportTimer = window.setTimeout(() => {
+          embedReportTimer = 0;
+          report();
+        }, 60);
+      };
+      window.addEventListener("load", scheduleReport);
+      window.addEventListener("resize", scheduleReport);
+      window.visualViewport?.addEventListener("resize", scheduleReport);
+      document.addEventListener("focusin", () => setTimeout(scheduleReport, 60));
+      document.addEventListener("focusout", () => setTimeout(scheduleReport, 60));
+      const embedObserver = new MutationObserver(scheduleReport);
+      embedObserver.observe(document.documentElement, { childList: true, subtree: true });
+    }
+    document.querySelectorAll("iframe").forEach((frame) => {
+      if (!fallbackIsDisqusCommentsFrame(frame) && !disqusFrameApi?.isDisqusCommentsFrame?.(frame)) return;
+      frame.addEventListener("load", scheduleDisqusFrameSync);
+    });
+    window.addEventListener("message", (event) => {
+      const data = event.data || {};
+      if (data.source !== "sh1tp0st3r-inject" || data.type !== "disqus-embed-height") return;
+      const height = Number(data.height) || 0;
+      document.querySelectorAll("iframe").forEach((frame) => {
+        try {
+          if (frame.contentWindow !== event.source) return;
+          if (disqusFrameApi?.applyDisqusFrameHeight) disqusFrameApi.applyDisqusFrameHeight(frame, height);
+          else if (height >= 160) {
+            frame.style.setProperty("height", `${height}px`, "important");
+            frame.style.setProperty("min-height", `${height}px`, "important");
+          }
+        } catch {
+          /* ignore */
+        }
+      });
+    });
+    let ticks = 0;
+    disqusFramePoll = window.setInterval(() => {
+      ticks += 1;
+      syncDisqusThreadFrames(document);
+      if (ticks === 40) {
+        window.clearInterval(disqusFramePoll);
+        disqusFramePoll = window.setInterval(() => syncDisqusThreadFrames(document), 1200);
+      }
+    }, 400);
+    scheduleDisqusFrameSync();
+  }
+
   window.addEventListener("message", (event) => {
     const data = event.data || {};
     if (data.source !== "sh1tp0st3r-shell") return;
@@ -910,6 +1052,7 @@
       scanChatFx(document);
       scanSecrets(document);
       scanComposerUi(document);
+      scheduleDisqusFrameSync();
       forwardToFrames(data);
     }
     if (data.type === "jump-newest") jumpToNewest();
@@ -922,6 +1065,7 @@
       scanChatFx(document);
       scanSecrets(document);
       scanComposerUi(document);
+      scheduleDisqusFrameSync();
       forwardToFrames(data);
     }
     if (data.type === "insert-composer" && data.text) {
@@ -973,12 +1117,14 @@
         scanSecrets(node);
       scanComposerUi(node);
         superApi?.syncSharedSuperUpvotes?.(node);
+        if (node.matches?.("iframe") || node.querySelector?.("iframe")) scheduleDisqusFrameSync();
       });
     }
     applyPeopleRules();
     neutralizeHijacks();
     revealDisqusHome();
     relayCommentHash();
+    scheduleDisqusFrameSync();
   });
   window.addEventListener("hashchange", relayCommentHash);
 
@@ -1564,12 +1710,30 @@
 
   function keepComposerCaretVisible() {
     const node = composerNode();
-    if (!node) return;
     const view = window.visualViewport;
     const keyboard = view ? Math.max(0, window.innerHeight - view.height - view.offsetTop) : 0;
     document.documentElement.style.setProperty("--s1p-keyboard", `${keyboard}px`);
-    document.body.style.paddingBottom = keyboard ? `${keyboard + 16}px` : "";
+    if (!isDisqusCommentsPage()) {
+      document.body.style.paddingBottom = keyboard ? `${keyboard + 16}px` : "";
+    } else if (document.body) {
+      document.body.style.paddingBottom = "";
+    }
+    scheduleDisqusFrameSync();
+    if (!node) return;
     try {
+      if (isDisqusCommentsPage() && window.frameElement && window.parent && window.parent !== window) {
+        const parentWin = window.parent;
+        const nodeRect = node.getBoundingClientRect();
+        const frameRect = window.frameElement.getBoundingClientRect();
+        const parentView = parentWin.visualViewport;
+        const visibleTop = (parentView ? parentView.offsetTop : 0) + 12;
+        const visibleBottom = (parentView ? parentView.height + parentView.offsetTop : parentWin.innerHeight) - 12;
+        const absTop = frameRect.top + nodeRect.top;
+        const absBottom = frameRect.top + nodeRect.bottom;
+        if (absBottom > visibleBottom) parentWin.scrollBy(0, absBottom - visibleBottom + 24);
+        else if (absTop < visibleTop) parentWin.scrollBy(0, absTop - visibleTop - 24);
+        return;
+      }
       node.scrollIntoView({ block: "center", inline: "nearest" });
     } catch {
       /* ignore */
@@ -1648,6 +1812,7 @@
       scanComposerUi(document);
       superApi.syncSharedSuperUpvotes?.(document);
       scanEmbeds(document);
+      scheduleDisqusFrameSync();
     } catch {
       /* enhancer modules unavailable */
     }
@@ -1927,6 +2092,14 @@
     removeFloatingSecretButtons();
     bindComposerViewport();
     scanComposerUi(document);
+    import("/js/disqus-frame.js")
+      .then((api) => {
+        disqusFrameApi = api;
+        bindDisqusThreadSync();
+      })
+      .catch(() => {
+        bindDisqusThreadSync();
+      });
     post({
       type: "ready",
       url: currentLogicalUrl(),

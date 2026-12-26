@@ -40,7 +40,7 @@ export function nextSafeHistoryIndex(stack = [], index = -1, isBlocked = isBlock
   return cursor;
 }
 
-export function restoreTargetAfterBlock({ currentUrl, stack = [], index = -1, homeUrl = "https://lastmovieoutpost.com/" } = {}) {
+export function restoreTargetAfterBlock({ currentUrl, stack = [], index = -1, homeUrl = "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/" } = {}) {
   if (currentUrl && !isBlockedNavigationUrl(currentUrl)) return currentUrl;
   const safeIndex = nextSafeHistoryIndex(stack, index);
   if (safeIndex >= 0) return stack[safeIndex];

@@ -122,6 +122,7 @@ test("bounces back only after Disqus auth actually succeeds", () => {
     false
   );
   assert.equal(pickLoginReturnUrl(["https://disqus.com/next/login/", returnUrl]), returnUrl);
+  assert.equal(pickLoginReturnUrl(["https://disqus.com/next/login/"]), "https://lastmovieoutpost.com/tubbys-hamburger-restaurant/");
 });
 
 test("sets a Secure session cookie on HTTPS Render requests", () => {

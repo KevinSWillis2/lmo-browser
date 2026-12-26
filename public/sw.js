@@ -1,4 +1,4 @@
-const CACHE = "sh1tp0st3r-shell-v19";
+const CACHE = "sh1tp0st3r-shell-v20";
 const SHELL = [
   "/",
   "/index.html",
@@ -24,6 +24,7 @@ const SHELL = [
   "/js/nav-url.js",
   "/js/ad-removal.js",
   "/js/disqus-autologin.js",
+  "/js/disqus-frame.js",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
